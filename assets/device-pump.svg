@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 140" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="240" y2="140" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#EDF5FF"/>
+      <stop offset="1" stop-color="#DFEBFA"/>
+    </linearGradient>
+    <linearGradient id="pump" x1="79" y1="50" x2="158" y2="106" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#41C3B0"/>
+      <stop offset="1" stop-color="#1585A8"/>
+    </linearGradient>
+  </defs>
+  <rect width="240" height="140" rx="14" fill="url(#bg)"/>
+  <circle cx="192" cy="31" r="16" fill="#fff" fill-opacity=".65"/>
+  <path d="M0 112c24-7 49 6 74 0s51-8 76 0 49 6 90-1v29H0v-28Z" fill="#7BC9E0" fill-opacity=".42"/>
+  <path d="M37 111h165" stroke="#fff" stroke-opacity=".85" stroke-width="3" stroke-linecap="round"/>
+  <rect x="79" y="56" width="78" height="48" rx="12" fill="url(#pump)" stroke="#247C98" stroke-width="3"/>
+  <circle cx="118" cy="80" r="17" fill="#E9FAFF" fill-opacity=".92"/>
+  <circle cx="118" cy="80" r="7" fill="#2388A4"/>
+  <path d="M118 66v8m0 12v8m-14-14h8m12 0h8m-24-10 6 6m8 8 6 6m0-20-6 6m-8 8-6 6" stroke="#2388A4" stroke-width="3" stroke-linecap="round"/>
+  <path d="M94 56V37c0-6-5-10-11-10H61" stroke="#426D86" stroke-width="7" stroke-linecap="round"/>
+  <path d="M157 79h27c7 0 11-5 11-11V47" stroke="#426D86" stroke-width="7" stroke-linecap="round"/>
+  <path d="M58 25h-9m151 18v-9" stroke="#42B4C9" stroke-width="3" stroke-linecap="round"/>
+  <rect x="95" y="102" width="46" height="8" rx="4" fill="#4A6F83"/>
+  <path d="M67 95c-5 6-5 9-5 11a5 5 0 0 0 10 0c0-2 0-5-5-11Zm108 9c-4 5-4 7-4 9a4 4 0 0 0 8 0c0-2 0-4-4-9Z" fill="#fff" fill-opacity=".9"/>
+</svg>

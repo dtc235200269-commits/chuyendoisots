@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 140" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="240" y2="140" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#E9F6FF"/>
+      <stop offset="1" stop-color="#D2F2F1"/>
+    </linearGradient>
+    <linearGradient id="water" x1="0" y1="88" x2="0" y2="140" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7BC9E8" stop-opacity=".2"/>
+      <stop offset="1" stop-color="#39A6C8" stop-opacity=".55"/>
+    </linearGradient>
+  </defs>
+  <rect width="240" height="140" rx="14" fill="url(#bg)"/>
+  <path d="M0 94c25-9 47 8 71 0s47-8 71 0 46 8 98-2v48H0V94Z" fill="url(#water)"/>
+  <path d="M0 102c22-8 42 6 65 0m93 2c22-7 47 8 82 0" stroke="#fff" stroke-opacity=".8" stroke-width="3" stroke-linecap="round"/>
+  <rect x="79" y="19" width="82" height="72" rx="13" fill="#fff" stroke="#7BAFC6" stroke-width="3"/>
+  <rect x="90" y="30" width="60" height="33" rx="6" fill="#173B58"/>
+  <text x="120" y="45" fill="#A9F0D8" font-family="Arial,sans-serif" font-size="10" font-weight="700" text-anchor="middle">pH 7.8</text>
+  <text x="120" y="57" fill="#D9F5FF" font-family="Arial,sans-serif" font-size="8" text-anchor="middle">29.1 °C</text>
+  <circle cx="101" cy="76" r="4" fill="#23B88B"/>
+  <circle cx="120" cy="76" r="4" fill="#E9AA38"/>
+  <circle cx="139" cy="76" r="4" fill="#4A9FCE"/>
+  <path d="M120 91v17c0 7 11 7 11 0v-3" stroke="#355E78" stroke-width="5" stroke-linecap="round"/>
+  <path d="M131 104v6" stroke="#F0A84A" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="131" cy="113" r="5" fill="#F0A84A"/>
+  <circle cx="39" cy="38" r="12" fill="#fff" fill-opacity=".7"/>
+  <path d="M39 31v14m-5-7h10" stroke="#52B9C9" stroke-width="2" stroke-linecap="round"/>
+</svg>
