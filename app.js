@@ -1,10 +1,3 @@
-const STORAGE_KEY = 'aquasense-demo-data-v1';
-const SESSION_KEY = 'aquasense-demo-session';
-const USERS_KEY = 'aquasense-demo-users-v1';
-const DEFAULT_USERS = [
-  { username: 'admin', password: '123456', name: 'Quản trị viên', role: 'admin' },
-  { username: 'nhanvien', password: '123456', name: 'Nhân viên', role: 'employee' },
-];
 const navItems = [
   { id: 'overview', label: 'Tổng quan', icon: '◫' },
   { id: 'ponds', label: 'Quản lý ao', icon: '◉' },
@@ -65,111 +58,51 @@ const initialData = {
   ],
   thresholds: { tempMin: 25, tempMax: 32, phMin: 6.5, phMax: 8.5, oxygenMin: 4.5, salinityMin: 5, salinityMax: 30 },
 };
+const emptyData = {
+  ...structuredClone(initialData),
+  farmProfile: { name: 'Trang trại của tôi', location: 'Chưa cập nhật' },
+  ponds: [],
+  devices: [],
+  feeds: [],
+  health: [],
+  harvests: [],
+};
 
-let data = loadData();
+let data = structuredClone(emptyData);
 let activeView = 'overview';
-let users = loadUsers();
-let activeUser = restoreSession();
+let activeUser = null;
 let loginMode = 'login';
 let toastTimer;
-
-function loadUsers() {
-  try {
-    const saved = localStorage.getItem(USERS_KEY);
-    if (!saved) return [...DEFAULT_USERS];
-    const parsed = JSON.parse(saved);
-    if (!Array.isArray(parsed)) throw new Error('Danh sách tài khoản không hợp lệ.');
-    const accounts = [...DEFAULT_USERS];
-    parsed.forEach((user) => {
-      if (user && typeof user.username === 'string' && typeof user.password === 'string' &&
-          ['admin', 'employee'].includes(user.role) && !accounts.some((account) => account.username === user.username)) {
-        accounts.push(user);
-      }
-    });
-    return accounts;
-  } catch (error) {
-    console.error('Không thể tải tài khoản đã lưu:', error);
-    return [...DEFAULT_USERS];
-  }
+function normalizeData(parsed) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Dữ liệu máy chủ không hợp lệ.');
+  const savedFarmProfile = parsed.farmProfile && typeof parsed.farmProfile === 'object' && !Array.isArray(parsed.farmProfile)
+    ? parsed.farmProfile
+    : {};
+  return {
+    ...structuredClone(initialData),
+    ...parsed,
+    devices: (Array.isArray(parsed.devices) ? parsed.devices : structuredClone(initialData.devices))
+      .map((device) => ({ ...device, image: deviceImageKey(device) })),
+    farmProfile: { ...initialData.farmProfile, ...savedFarmProfile },
+    thresholds: { ...initialData.thresholds, ...parsed.thresholds },
+  };
 }
 
-function restoreSession() {
-  const saved = localStorage.getItem(SESSION_KEY) || sessionStorage.getItem(SESSION_KEY);
-  if (!saved) return null;
-  try {
-    const session = JSON.parse(saved);
-    if (session && typeof session.username === 'string' && ['admin', 'employee'].includes(session.role)) return session;
-  } catch {
-    const legacyUser = DEFAULT_USERS.find((user) => user.role === saved);
-    if (legacyUser) return { username: legacyUser.username, name: legacyUser.name, role: legacyUser.role };
-  }
-  return null;
-}
-
-function storeSession(user, remember) {
-  const session = JSON.stringify({ username: user.username, name: user.name, role: user.role });
-  try {
-    localStorage.removeItem(SESSION_KEY);
-    sessionStorage.removeItem(SESSION_KEY);
-    (remember ? localStorage : sessionStorage).setItem(SESSION_KEY, session);
-    activeUser = { username: user.username, name: user.name, role: user.role };
-    return true;
-  } catch (error) {
-    console.error('Không thể lưu phiên đăng nhập:', error);
-    notify('Không thể lưu phiên đăng nhập trên trình duyệt.', true);
-    return false;
-  }
-}
-
-function saveUsers() {
-  try {
-    localStorage.setItem(USERS_KEY, JSON.stringify(users));
-    return true;
-  } catch (error) {
-    console.error('Không thể lưu tài khoản:', error);
-    notify('Không thể lưu tài khoản trên trình duyệt.', true);
-    return false;
-  }
-}
-
-function loadData() {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (!saved) return structuredClone(initialData);
-    const parsed = JSON.parse(saved);
-    if (!parsed || !Array.isArray(parsed.ponds) || !Array.isArray(parsed.feeds)) throw new Error('Dữ liệu lưu không hợp lệ.');
-    const savedFarmProfile = parsed.farmProfile && typeof parsed.farmProfile === 'object' && !Array.isArray(parsed.farmProfile)
-      ? parsed.farmProfile
-      : {};
-    return {
-      ...structuredClone(initialData),
-      ...parsed,
-      devices: (Array.isArray(parsed.devices) ? parsed.devices : structuredClone(initialData.devices))
-        .map((device) => ({ ...device, image: deviceImageKey(device) })),
-      farmProfile: { ...initialData.farmProfile, ...savedFarmProfile },
-      thresholds: { ...initialData.thresholds, ...parsed.thresholds },
-    };
-  } catch (error) {
-    console.error('Không thể tải dữ liệu đã lưu:', error);
-    return structuredClone(initialData);
-  }
-}
-
-function saveData() {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-    return true;
-  } catch (error) {
-    console.error('Không thể lưu dữ liệu:', error);
-    notify('Không lưu được dữ liệu trên trình duyệt.', true);
-    return false;
-  }
-}
-
+let pendingCloudSave = Promise.resolve();
 function saveAndRender(successMessage) {
-  const saved = saveData();
+  const ownerId = activeUser?.id;
+  const snapshot = structuredClone(data);
   render();
-  if (saved) notify(successMessage);
+  if (!ownerId) {
+    notify('Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.', true);
+    return;
+  }
+  const save = pendingCloudSave.catch(() => {}).then(() => window.aquasenseBackend.saveFarmData(ownerId, snapshot));
+  pendingCloudSave = save;
+  save.then(() => notify(successMessage)).catch((error) => {
+    console.error('Không thể đồng bộ dữ liệu lên máy chủ:', error);
+    notify('Không đồng bộ được dữ liệu lên máy chủ. Kiểm tra kết nối rồi thử lại.', true);
+  });
 }
 
 const app = document.querySelector('#app');
@@ -227,7 +160,7 @@ function shell(content) {
         <div class="sidebar-bottom">
           <div class="nav-caption">Trang trại</div>
           ${farmCard}
-          <div class="sidebar-help">AquaSense demo · Dữ liệu lưu trên thiết bị</div>
+          <div class="sidebar-help">AquaSense · Dữ liệu đồng bộ trực tuyến</div>
         </div>
       </aside>
       <main class="main">
@@ -458,7 +391,7 @@ function overviewView() {
       <div class="overview-hero-copy"><span class="overview-hero-kicker">QUẢN LÝ VÙNG NUÔI THÔNG MINH</span><h1>Aqua<span>Sense</span></h1><h2>Hệ thống quản lý nuôi trồng thủy sản thông minh</h2><p>Giám sát · Quản lý · Cảnh báo · Phát triển bền vững</p>
         <div class="overview-hero-actions"><button class="overview-hero-cta" data-view="ponds">Khám phá ao nuôi <span>→</span></button><button class="overview-hero-secondary" data-action="export">Xuất báo cáo</button>${!employee() ? '<button class="overview-hero-secondary" data-action="add-pond">Thêm ao nuôi</button>' : ''}</div>
       </div>
-      <aside class="overview-hero-status"><div class="hero-status-heading"><span class="hero-status-dot"></span><div><span>Trạng thái hệ thống</span><strong>Bản demo đang hoạt động</strong></div></div><div class="hero-status-divider"></div><div class="hero-scale-row"><span>Quy mô vùng nuôi</span><strong>${fmt(data.ponds.length)} ao · ${fmt(area)} m²</strong></div><div class="hero-scale-row"><span>Con giống đã thả</span><strong>${fmt(stockCount)} con</strong></div><small>Số liệu minh họa, lưu trên thiết bị</small></aside>
+      <aside class="overview-hero-status"><div class="hero-status-heading"><span class="hero-status-dot"></span><div><span>Trạng thái hệ thống</span><strong>Dữ liệu đang đồng bộ</strong></div></div><div class="hero-status-divider"></div><div class="hero-scale-row"><span>Quy mô vùng nuôi</span><strong>${fmt(data.ponds.length)} ao · ${fmt(area)} m²</strong></div><div class="hero-scale-row"><span>Con giống đã thả</span><strong>${fmt(stockCount)} con</strong></div><small>Số liệu môi trường mang tính minh họa</small></aside>
     </section>
     <div class="grid stats-grid overview-stats">
       ${statCard('Tổng số ao nuôi', `${fmt(data.ponds.length)}<span class="metric-unit"> ao</span>`, `${fmt(area)} m² diện tích mặt nước`, 'pond')}
@@ -524,7 +457,7 @@ function devicesView() {
   return `${heading('VẬN HÀNH', 'Quản lý thiết bị', 'Theo dõi thiết bị theo ao và trạng thái · dữ liệu minh họa, chưa kết nối IoT.', !employee() ? button('Thêm thiết bị', 'add-device', true, 'plus') : '')}
     <article class="panel device-overview-panel"><img class="device-overview-image" src="assets/aquaculture-equipment-overview.png" alt="Minh họa các thiết bị thường dùng trong trang trại nuôi tôm cá"><div class="device-overview-caption">Hình minh họa hệ thống thiết bị trong khu nuôi tôm, cá.</div></article>
     <div class="grid stats-grid">${statCard('Tổng thiết bị', `${data.devices.length}<span class="metric-unit"> thiết bị</span>`, 'Đã đăng ký trong hệ thống', 'pond')}${statCard('Đang hoạt động', `${activeCount}<span class="metric-unit"> thiết bị</span>`, 'Đang vận hành bình thường', 'check', 'var(--green)', 'rgba(99,214,161,.12)')}${statCard('Cần bảo trì', `${maintenanceCount}<span class="metric-unit"> thiết bị</span>`, 'Cần kiểm tra hoặc bảo dưỡng', 'alert', 'var(--amber)', 'rgba(242,185,104,.12)')}${statCard('Ngoại tuyến', `${offlineCount}<span class="metric-unit"> thiết bị</span>`, 'Chưa sẵn sàng sử dụng', 'water', 'var(--red)', 'rgba(255,119,122,.12)')}</div>
-    <div class="toolbar"><div class="toolbar-left"><input class="field-control search-input" id="device-search" placeholder="Tìm tên, loại thiết bị, ao..." aria-label="Tìm thiết bị"><select class="field-control" id="device-filter"><option value="">Tất cả trạng thái</option><option>Đang hoạt động</option><option>Cần bảo trì</option><option>Ngoại tuyến</option></select></div><div class="toolbar-right"><span class="page-subtitle">${data.devices.length} thiết bị · dữ liệu lưu trên thiết bị</span></div></div>
+    <div class="toolbar"><div class="toolbar-left"><input class="field-control search-input" id="device-search" placeholder="Tìm tên, loại thiết bị, ao..." aria-label="Tìm thiết bị"><select class="field-control" id="device-filter"><option value="">Tất cả trạng thái</option><option>Đang hoạt động</option><option>Cần bảo trì</option><option>Ngoại tuyến</option></select></div><div class="toolbar-right"><span class="page-subtitle">${data.devices.length} thiết bị · dữ liệu đã đồng bộ</span></div></div>
     <article class="panel table-panel"><table class="pond-table full-table device-table"><thead><tr><th>ẢNH MINH HỌA</th><th>MÃ THIẾT BỊ</th><th>TÊN THIẾT BỊ</th><th>LOẠI</th><th>AO ĐƯỢC GÁN</th><th>KIỂM TRA GẦN NHẤT</th><th>TRẠNG THÁI</th><th>THAO TÁC</th></tr></thead><tbody id="device-table-body">${deviceManagementRows()}</tbody></table></article>`;
 }
 
@@ -669,9 +602,10 @@ function render() {
 
 function renderLogin(error = '') {
   const registering = loginMode === 'register';
+  const configured = window.aquasenseBackend.isConfigured();
   app.innerHTML = `<main class="login-screen"><div class="login-layout">
     <section class="login-intro"><div class="brand login-brand"><div class="brand-mark">${icon('water')}</div><div><div class="brand-name">AquaSense</div><div class="brand-sub">Aquaculture OS</div></div></div><h1>Nuôi trồng thủy sản<br>thông minh</h1><p>Giám sát môi trường và quản lý vùng nuôi trên cùng một nền tảng.</p><div class="login-highlights"><span>◉ Theo dõi chất lượng nước</span><span>◉ Cảnh báo theo ngưỡng</span><span>◉ Phân tích sản xuất</span></div></section>
-    <section class="login-panel"><span class="login-version">AQUASENSE · DEMO</span><div class="login-card">
+    <section class="login-panel"><span class="login-version">AQUASENSE · QUẢN LÝ VÙNG NUÔI</span><div class="login-card">
       <div class="login-title">${registering ? 'Tạo tài khoản' : 'Chào mừng trở lại'}</div><p class="login-copy">${registering ? 'Đăng ký để bắt đầu quản lý vùng nuôi của bạn.' : 'Đăng nhập vào bảng điều khiển AquaSense.'}</p>
       <div class="auth-tabs" role="tablist" aria-label="Đăng nhập hoặc đăng ký"><button class="auth-tab ${!registering ? 'active' : ''}" type="button" role="tab" aria-selected="${!registering}" data-auth-mode="login">Đăng nhập</button><button class="auth-tab ${registering ? 'active' : ''}" type="button" role="tab" aria-selected="${registering}" data-auth-mode="register">Đăng ký</button></div>
       <form class="login-form" id="login-form" data-mode="${registering ? 'register' : 'login'}">
@@ -682,7 +616,7 @@ function renderLogin(error = '') {
         <button class="button button-primary login-submit" type="submit">${registering ? 'Tạo tài khoản' : 'Đăng nhập'}</button>
       </form>
       ${registering ? '<p class="login-hint">Tài khoản đăng ký mới được cấp quyền <strong>nhân viên</strong>.</p>' : ''}
-      <p class="auth-security-note">Bản demo lưu tài khoản trên trình duyệt này; không dùng mật khẩu thật.</p>
+      <p class="auth-security-note">${configured ? 'Đăng nhập bảo mật qua Supabase; dữ liệu được đồng bộ trên máy chủ.' : 'Backend chưa được cấu hình. Hãy nhập URL dự án và khóa công khai Supabase vào supabase-config.js.'}</p>
     </div></section>
   </div></main>`;
 }
@@ -754,7 +688,7 @@ function openThresholds() {
     field('oxygenMin', 'Oxy hòa tan tối thiểu (mg/L)', limits.oxygenMin, 'number', { min: 0, step: .1 }) +
     field('salinityMin', 'Độ mặn tối thiểu (ppt)', limits.salinityMin, 'number', { min: 0, step: .1 }) +
     field('salinityMax', 'Độ mặn tối đa (ppt)', limits.salinityMax, 'number', { min: 0, step: .1 });
-  showModal('Cài đặt ngưỡng cảnh báo', 'Ngưỡng được lưu trên thiết bị này và dùng để tạo cảnh báo minh họa.', fields, 'Lưu ngưỡng', (values) => {
+  showModal('Cài đặt ngưỡng cảnh báo', 'Ngưỡng được đồng bộ lên máy chủ và dùng để tạo cảnh báo minh họa.', fields, 'Lưu ngưỡng', (values) => {
     const updated = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, Number(value)]));
     if (updated.tempMin >= updated.tempMax || updated.phMin >= updated.phMax || updated.salinityMin >= updated.salinityMax) {
       notify('Giá trị tối thiểu phải nhỏ hơn giá trị tối đa.', true);
@@ -803,7 +737,7 @@ function openDeviceForm(device = null) {
     field('pondId', 'Ao sử dụng', device?.pondId || '', 'text', { values: pondOptions, required: false }) +
     field('lastChecked', 'Ngày kiểm tra gần nhất', device?.lastChecked || new Date().toISOString().slice(0, 10), 'date') +
     field('status', 'Trạng thái', device?.status || statusOptions[0].value, 'text', { values: statusOptions });
-  showModal(device ? 'Cập nhật thiết bị' : 'Thêm thiết bị', 'Thông tin thiết bị được lưu trên thiết bị này; trạng thái chỉ dùng cho bản demo.', fields, device ? 'Lưu thay đổi' : 'Thêm thiết bị', (values) => {
+  showModal(device ? 'Cập nhật thiết bị' : 'Thêm thiết bị', 'Thông tin thiết bị được đồng bộ; trạng thái chưa kết nối thiết bị IoT thật.', fields, device ? 'Lưu thay đổi' : 'Thêm thiết bị', (values) => {
     const name = String(values.name || '').trim();
     if (!name) {
       notify('Vui lòng nhập tên thiết bị.', true);
@@ -851,7 +785,7 @@ function openRecordForm(kind) {
     data.harvests.unshift({ ...values, id: `T-${Date.now().toString().slice(-5)}`, quantity: Number(values.quantity), price: Number(values.price) });
     saveAndRender('Đã lưu đợt thu hoạch.');
   });
-  if (kind === 'water') showModal('Cập nhật chỉ số nước', 'Bản demo cho phép nhập số đo trực tiếp theo ao.', field('pondId', 'Ao nuôi', pondOptions[0].value, 'text', { values: pondOptions }) + field('temp', 'Nhiệt độ (°C)', '', 'number', { step: .1 }) + field('ph', 'Độ pH', '', 'number', { min: 0, max: 14, step: .1 }) + field('oxygen', 'Oxy hòa tan (mg/L)', '', 'number', { min: 0, step: .1 }) + field('salinity', 'Độ mặn (ppt)', '', 'number', { min: 0, step: .1 }), 'Cập nhật chỉ số', (values) => {
+  if (kind === 'water') showModal('Cập nhật chỉ số nước', 'Nhập số đo thủ công; ứng dụng chưa kết nối cảm biến IoT.', field('pondId', 'Ao nuôi', pondOptions[0].value, 'text', { values: pondOptions }) + field('temp', 'Nhiệt độ (°C)', '', 'number', { step: .1 }) + field('ph', 'Độ pH', '', 'number', { min: 0, max: 14, step: .1 }) + field('oxygen', 'Oxy hòa tan (mg/L)', '', 'number', { min: 0, step: .1 }) + field('salinity', 'Độ mặn (ppt)', '', 'number', { min: 0, step: .1 }), 'Cập nhật chỉ số', (values) => {
     const pond = data.ponds.find((item) => item.id === values.pondId);
     ['temp', 'ph', 'oxygen', 'salinity'].forEach((key) => { if (values[key] !== '') pond[key] = Number(values[key]); });
     saveAndRender('Đã cập nhật chỉ số môi trường.');
@@ -934,11 +868,14 @@ document.addEventListener('click', (event) => {
   if (action === 'toggle-menu') document.querySelector('#sidebar')?.classList.toggle('open');
   if (action === 'edit-farm') openFarmForm();
   if (action === 'logout') {
-    activeUser = null;
-    localStorage.removeItem(SESSION_KEY);
-    sessionStorage.removeItem(SESSION_KEY);
-    loginMode = 'login';
-    render();
+    window.aquasenseBackend.signOut().catch((error) => {
+      console.error('Không thể kết thúc phiên trên máy chủ:', error);
+      notify('Không thể đóng phiên trên máy chủ; phiên đăng nhập trên trình duyệt đã được xóa.', true);
+    }).finally(() => {
+      activeUser = null;
+      loginMode = 'login';
+      render();
+    });
   }
   if (action === 'add-pond') openAddPond();
   if (action === 'edit-pond') openAddPond(data.ponds.find((pond) => pond.id === id));
@@ -958,36 +895,94 @@ document.addEventListener('click', (event) => {
 document.addEventListener('submit', (event) => {
   if (event.target.id !== 'login-form') return;
   event.preventDefault();
-  const form = new FormData(event.target);
-  const login = String(form.get('login') || '').trim().toLowerCase();
-  const password = String(form.get('password'));
-  if (event.target.dataset.mode === 'register') {
-    const username = String(form.get('username') || '').trim().toLowerCase();
-    const email = String(form.get('email') || '').trim().toLowerCase();
-    const confirmPassword = String(form.get('confirmPassword'));
-    if (!/^[a-z0-9._-]{3,30}$/.test(username)) return renderLogin('Tên đăng nhập cần 3–30 ký tự: chữ, số, dấu chấm, gạch dưới hoặc gạch ngang.');
-    if (!/^[a-z0-9._%+-]+@gmail\.com$/i.test(email)) return renderLogin('Vui lòng nhập địa chỉ Gmail hợp lệ, ví dụ tenban@gmail.com.');
-    if (password.length < 6) return renderLogin('Mật khẩu cần ít nhất 6 ký tự.');
-    if (password !== confirmPassword) return renderLogin('Mật khẩu xác nhận chưa khớp.');
-    if (users.some((user) => user.username.toLowerCase() === username)) return renderLogin('Tên đăng nhập này đã được sử dụng.');
-    if (users.some((user) => user.username.toLowerCase() === email || (user.email || '').toLowerCase() === email)) return renderLogin('Địa chỉ Gmail này đã được đăng ký.');
-    const newUser = { username, email, password, name: username, role: 'employee' };
-    users.push(newUser);
-    if (!saveUsers()) {
-      users.pop();
-      return renderLogin('Không lưu được tài khoản. Hãy kiểm tra bộ nhớ trình duyệt.');
-    }
-    if (!storeSession(newUser, form.get('remember') === 'on')) return renderLogin('Tài khoản đã tạo nhưng không thể lưu phiên đăng nhập.');
-  } else {
-    const user = users.find((account) =>
-      (account.username.toLowerCase() === login || (account.email || '').toLowerCase() === login) &&
-      account.password === password);
-    if (!user) return renderLogin('Tài khoản hoặc mật khẩu chưa đúng.');
-    if (!storeSession(user, form.get('remember') === 'on')) return renderLogin('Không thể lưu phiên đăng nhập trên trình duyệt.');
+  const formElement = event.target;
+  const form = new FormData(formElement);
+  const submitButton = formElement.querySelector('[type="submit"]');
+  const mode = formElement.dataset.mode;
+  const password = String(form.get('password') || '');
+  if (!window.aquasenseBackend.isConfigured()) {
+    renderLogin('Chưa kết nối Supabase. Cấu hình dự án trước khi đăng nhập hoặc đăng ký.');
+    return;
   }
-  loginMode = 'login';
-  activeView = 'overview';
-  render();
+
+  const showError = (message) => renderLogin(message);
+  submitButton.disabled = true;
+  submitButton.textContent = mode === 'register' ? 'Đang tạo tài khoản…' : 'Đang đăng nhập…';
+  (async () => {
+    try {
+      let session;
+      if (mode === 'register') {
+        const username = String(form.get('username') || '').trim().toLowerCase();
+        const email = String(form.get('email') || '').trim().toLowerCase();
+        const confirmPassword = String(form.get('confirmPassword') || '');
+        if (!/^[a-z0-9._-]{3,30}$/.test(username)) throw new Error('Tên đăng nhập cần 3–30 ký tự: chữ, số, dấu chấm, gạch dưới hoặc gạch ngang.');
+        if (!/^[a-z0-9._%+-]+@gmail\.com$/i.test(email)) throw new Error('Vui lòng nhập địa chỉ Gmail hợp lệ, ví dụ tenban@gmail.com.');
+        if (password.length < 6) throw new Error('Mật khẩu cần ít nhất 6 ký tự.');
+        if (password !== confirmPassword) throw new Error('Mật khẩu xác nhận chưa khớp.');
+        const result = await window.aquasenseBackend.signUp(email, password, username);
+        session = result.access_token ? result : null;
+        if (!session) {
+          loginMode = 'login';
+          showError('Đăng ký thành công. Hãy xác minh địa chỉ Gmail rồi đăng nhập.');
+          return;
+        }
+        await enterApplication(session, false);
+      } else {
+        const login = String(form.get('login') || '').trim().toLowerCase();
+        session = await window.aquasenseBackend.signIn(login, password, form.get('remember') === 'on');
+        await enterApplication(session, form.get('remember') === 'on');
+      }
+      loginMode = 'login';
+      activeView = 'overview';
+      render();
+    } catch (error) {
+      console.error('Xác thực AquaSense thất bại:', error);
+      const message = error.message.includes('already registered') || error.message.includes('already been registered')
+        ? 'Tên đăng nhập hoặc địa chỉ Gmail này đã được đăng ký.'
+        : error.message.includes('Email not confirmed')
+          ? 'Hãy xác minh địa chỉ Gmail trước khi đăng nhập.'
+          : error.message || 'Không thể xác thực. Vui lòng thử lại.';
+      showError(message);
+    }
+  })();
 });
 
-render();
+async function enterApplication(session, remember) {
+  const backend = window.aquasenseBackend;
+  backend.persistSession(session, remember);
+  try {
+    const profile = await backend.getUserProfile();
+    const savedData = await backend.loadFarmData(profile.id);
+    const hasSavedData = savedData && Object.keys(savedData).length > 0;
+    data = normalizeData(hasSavedData ? savedData : emptyData);
+    activeUser = {
+      id: profile.id,
+      username: profile.username,
+      name: profile.username,
+      role: profile.role,
+    };
+    if (!hasSavedData) await backend.saveFarmData(profile.id, data);
+  } catch (error) {
+    backend.clearSession();
+    throw error;
+  }
+}
+
+async function initializeApplication() {
+  localStorage.removeItem('aquasense-demo-users-v1');
+  localStorage.removeItem('aquasense-demo-session');
+  sessionStorage.removeItem('aquasense-demo-session');
+  renderLogin();
+  if (!window.aquasenseBackend.isConfigured()) return;
+  try {
+    const stored = await window.aquasenseBackend.validStoredSession();
+    if (!stored) return;
+    await enterApplication(stored.session, stored.storage === localStorage);
+    render();
+  } catch (error) {
+    console.error('Không thể khôi phục phiên AquaSense:', error);
+    renderLogin('Không thể kết nối hoặc khôi phục phiên. Vui lòng đăng nhập lại.');
+  }
+}
+
+initializeApplication();
