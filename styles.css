@@ -220,6 +220,7 @@ h1 { margin: 0; font: 700 25px Manrope, sans-serif; letter-spacing: -.7px; }
 .summary-big { font: 700 24px Manrope,sans-serif; margin: 7px 0 2px; }
 .summary-caption { color: var(--muted); font-size: 10px; }
 .health-note { color: #a4b5be; font-size: 10px; line-height: 1.65; }
+.sample-data-notice { margin-bottom: 16px; padding: 11px 14px; border: 1px solid #f1d89c; border-radius: 12px; color: #76561b; background: #fff8e6; font-size: 12px; line-height: 1.5; }
 .overview-shell { --line: #e4ebf3; --text: #1b344c; --muted: #75879b; --cyan: #0ea8c4; --cyan-soft: rgba(14,168,196,.12); --blue: #2583f7; --green: #20bd80; --amber: #f4a51c; --red: #ef5268; color: var(--text); background: #f3f6fb; }
 .overview-shell .main { background: #f3f6fb; }
 .overview-shell .sidebar { color: #edf6ff; border-color: #17456f; background: linear-gradient(180deg,#07365f,#052b4d); }
@@ -570,12 +571,13 @@ h1 { margin: 0; font: 700 25px Manrope, sans-serif; letter-spacing: -.7px; }
 .light-shell .environment-range { margin-top: 5px; }
 .light-shell .water-table { min-width: 0; table-layout: fixed; }
 .light-shell .water-table th, .light-shell .water-table td { padding: 9px 7px; font-size: 9px; overflow-wrap: anywhere; }
-.light-shell .water-table th:first-child { width: 23%; }
-.light-shell .water-table th:nth-child(2) { width: 15%; }
-.light-shell .water-table th:nth-child(3) { width: 9%; }
-.light-shell .water-table th:nth-child(4) { width: 15%; }
-.light-shell .water-table th:nth-child(5) { width: 13%; }
-.light-shell .water-table th:nth-child(6) { width: 25%; }
+.light-shell .water-table th:first-child { width: 21%; }
+.light-shell .water-table th:nth-child(2) { width: 13%; }
+.light-shell .water-table th:nth-child(3) { width: 8%; }
+.light-shell .water-table th:nth-child(4) { width: 13%; }
+.light-shell .water-table th:nth-child(5) { width: 11%; }
+.light-shell .water-table th:nth-child(6) { width: 19%; }
+.light-shell .water-table th:nth-child(7) { width: 15%; }
 .light-shell .metric-status { color: #14a76c; }
 .light-shell .metric-status.warning { color: #de9413; }
 .light-shell .environment-bar { background: #e8eef4; }

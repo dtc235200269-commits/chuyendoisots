@@ -13,11 +13,12 @@ Workflow `.github/workflows/deploy-pages.yml` tự triển khai website khi có 
 ## Cấu hình backend Supabase
 
 1. Tạo một project Supabase và chạy `supabase/schema.sql` trong **SQL Editor**.
-2. Trong Authentication, bật xác nhận email và đặt **Site URL** cùng **Redirect URLs** cho website GitHub Pages.
+2. Trong Authentication, tắt **Confirm email** để đăng ký cấp session ngay; đặt **Site URL** cùng **Redirect URLs** cho website GitHub Pages. Cài mật khẩu tối thiểu 8 ký tự và bật kiểm tra mật khẩu bị lộ nếu gói Supabase hỗ trợ.
 3. Điền **Project URL** và **publishable key** (hoặc legacy `anon` key) vào `supabase-config.js`. Khóa này được phép xuất hiện trên website công khai; tuyệt đối không dùng `service_role` key trong frontend hoặc commit khóa đó vào GitHub.
-4. Cài Supabase CLI, chạy `supabase login`, `supabase link --project-ref <project-ref>`, rồi triển khai chức năng đăng nhập tên người dùng: `supabase functions deploy username-login`.
-5. Commit và đẩy mã lên nhánh `main`; GitHub Actions sẽ triển khai giao diện lên GitHub Pages. Supabase là backend riêng, không được GitHub Pages triển khai.
-6. Tài khoản đăng ký mới mặc định có quyền nhân viên. Để cấp quyền quản trị cho tài khoản đầu tiên, chạy trong SQL Editor:
+4. Trong Authentication settings, cấu hình và xác nhận giới hạn tốc độ đăng ký theo IP của Supabase Auth; bật CAPTCHA nếu khả dụng. Supabase Auth chịu trách nhiệm hash mật khẩu (bcrypt); ứng dụng chỉ nhận mật khẩu qua HTTPS.
+5. Cài Supabase CLI, chạy `supabase login`, `supabase link --project-ref <project-ref>`, rồi triển khai chức năng đăng nhập tên người dùng: `supabase functions deploy username-login`.
+6. Commit và đẩy mã lên nhánh `main`; GitHub Actions sẽ triển khai giao diện lên GitHub Pages. Supabase là backend riêng, không được GitHub Pages triển khai.
+7. Tài khoản đăng ký mới mặc định có quyền nhân viên. Để cấp quyền quản trị cho tài khoản đầu tiên, chạy trong SQL Editor:
 
    ```sql
    update public.profiles p
@@ -26,18 +27,21 @@ Workflow `.github/workflows/deploy-pages.yml` tự triển khai website khi có 
    where p.id = u.id and lower(u.email) = lower('gmail-cua-quan-tri-vien@gmail.com');
    ```
 
-Đăng ký yêu cầu tên đăng nhập, Gmail và mật khẩu. Supabase xử lý xác thực và xác minh email. Dữ liệu ao, thiết bị, nhật ký, ngưỡng và trang trại được lưu tập trung trong PostgreSQL; Row Level Security giới hạn mỗi tài khoản vào dữ liệu của chính tài khoản đó. Tài khoản hiện có vùng dữ liệu riêng; chưa có chức năng mời nhân viên vào chung một trang trại.
+Đăng ký yêu cầu tên đăng nhập, địa chỉ email hợp lệ (bao gồm Gmail alias dạng `tenban+nhan@gmail.com` và email tạm/dùng một lần) và mật khẩu tối thiểu 8 ký tự; email được trim/lowercase trước khi gửi. Gmail alias `+nhan` vẫn là email chuyển tiếp tới hộp thư Gmail gốc, không tạo hộp thư Gmail mới. Email tạm có thể không dùng được để khôi phục tài khoản hoặc nhận thông báo sau này. Tài khoản được dùng ngay mà không xác minh email khi **Confirm email** đã tắt trong Supabase. Supabase vẫn có giới hạn tốc độ đăng ký/gửi email; dùng email tạm không bỏ qua giới hạn này. `profiles.email_verified` mặc định `false`; khi nâng cấp schema, cờ của tài khoản cũ được nạp từ trạng thái xác minh trước đó của Supabase Auth, còn tài khoản mới luôn bắt đầu là `false` (kể cả khi Supabase tự xác nhận nội bộ do tắt Confirm email). Mỗi tài khoản mới được ghi thời điểm tạo vào `registration_events` (không lưu email/IP trong bảng log). Cờ này không chặn đăng nhập hay sử dụng chức năng hiện có. Các luồng nhạy cảm (đổi email, thanh toán, v.v.) chưa được ứng dụng triển khai; nếu thêm, phải gọi `requireVerifiedEmail()` và kiểm tra lại ở backend/RLS/Edge Function, không chỉ dựa vào giao diện. Không có OAuth/SSO hiện tại; nếu bổ sung, không tự động liên kết danh tính chỉ dựa trên email chưa xác minh.
 
-Tài khoản mới bắt đầu với vùng dữ liệu trống. Dữ liệu từ bản demo cũ lưu trong trình duyệt không tự chuyển lên máy chủ; hãy xuất CSV trước khi chuyển nếu cần giữ lại. Các mật khẩu demo cũ đã bị loại bỏ.
+Kiểm thử đơn vị: `node --test tests/supabase-client.test.js`. Trước khi phát hành, kiểm tra lại giới hạn IP, xác nhận email tắt, mật khẩu tối thiểu và chống mật khẩu bị lộ trong cài đặt của project Supabase (các cài đặt hosted không nằm trong repository).
+
+**Rollback:** bật lại **Confirm email** trong Supabase Authentication settings để yêu cầu xác minh với tài khoản đăng ký mới. Không xóa cột `email_verified` hoặc `registration_events`; dữ liệu cũ được giữ nguyên. Giao diện hiện báo lỗi cấu hình nếu Supabase không trả session sau đăng ký.
+
+Mỗi tài khoản có bộ dữ liệu trang trại riêng, được bảo vệ bằng Row Level Security. Trong lần đăng nhập đầu tiên sau thay đổi này, ứng dụng thêm một bộ dữ liệu minh họa vào từng tài khoản (kể cả tài khoản đã có dữ liệu) và gắn cờ để không thêm lặp lại; dữ liệu đang có được giữ nguyên, mã bản ghi mẫu có tiền tố `DEMO-`. Mọi tài khoản có thể quản lý ao, thiết bị và bản ghi trong tài khoản của chính mình; nhật ký sức khỏe, thu hoạch và số đo nước có thao tác sửa. Dữ liệu từ bản demo cũ lưu trong trình duyệt không tự chuyển lên máy chủ; hãy xuất CSV trước khi chuyển nếu cần giữ lại. Các mật khẩu demo cũ đã bị loại bỏ.
 
 ## Phạm vi ứng dụng
 
 - Các màn hình quản lý dùng giao diện sáng thống nhất, có thẻ KPI, bảng dữ liệu và trạng thái theo từng mục.
 - Đăng nhập và đăng ký qua Supabase Auth; quyền quản trị/nhân viên đọc từ hồ sơ được bảo vệ ở backend.
-- Quản trị viên có thể thêm/sửa/xóa ao và xóa bản ghi; nhân viên có thể ghi nhật ký vận hành.
-- Quản trị viên có thể chỉnh sửa tên và địa điểm trang trại; thông tin được đồng bộ lên backend.
+- Mỗi tài khoản có thể quản lý ao, thiết bị và hồ sơ thuộc chính tài khoản đó; RLS không cho phép truy cập dữ liệu tài khoản khác.
+- Mỗi tài khoản có thể chỉnh sửa thông tin trang trại và ngưỡng cảnh báo của riêng mình.
 - Mục thiết bị quản lý danh mục, ảnh minh họa theo thiết bị và sơ đồ tổng quan thiết bị trang trại, loại, ao gán, ngày kiểm tra và trạng thái; dữ liệu mẫu không kết nối thiết bị IoT thật.
-- Quản trị viên có thể điều chỉnh ngưỡng cảnh báo minh họa cho nhiệt độ, pH, oxy hòa tan và độ mặn.
 - Mục quản lý ao có biểu đồ tròn từng ao, thể hiện số chỉ số môi trường trong ngưỡng so với số cần kiểm tra.
 - Tổng quan hiển thị thẻ tình trạng từng ao với pH, nhiệt độ, oxy hòa tan và độ mặn; các chỉ số là dữ liệu mô phỏng.
 - Trang chất lượng nước có biểu đồ xu hướng minh họa riêng cho từng ao; ứng dụng chưa lưu lịch sử đo từ cảm biến.

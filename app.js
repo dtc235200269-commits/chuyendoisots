@@ -73,6 +73,8 @@ let activeView = 'overview';
 let activeUser = null;
 let loginMode = 'login';
 let toastTimer;
+const canManageFarm = () => Boolean(activeUser);
+
 function normalizeData(parsed) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Dữ liệu máy chủ không hợp lệ.');
   const savedFarmProfile = parsed.farmProfile && typeof parsed.farmProfile === 'object' && !Array.isArray(parsed.farmProfile)
@@ -85,6 +87,54 @@ function normalizeData(parsed) {
       .map((device) => ({ ...device, image: deviceImageKey(device) })),
     farmProfile: { ...initialData.farmProfile, ...savedFarmProfile },
     thresholds: { ...initialData.thresholds, ...parsed.thresholds },
+  };
+}
+
+function appendSampleDataOnce(farmData) {
+  if (farmData.sampleDataSeeded) return farmData;
+
+  const existingIds = {
+    ponds: new Set(farmData.ponds.map((record) => record.id)),
+    devices: new Set(farmData.devices.map((record) => record.id)),
+    feeds: new Set(farmData.feeds.map((record) => record.id)),
+    health: new Set(farmData.health.map((record) => record.id)),
+    harvests: new Set(farmData.harvests.map((record) => record.id)),
+  };
+  const createSampleId = (collection, id) => {
+    const ids = existingIds[collection];
+    let candidate = `DEMO-${id}`;
+    let suffix = 1;
+    while (ids.has(candidate)) {
+      candidate = `DEMO-${id}-${suffix}`;
+      suffix += 1;
+    }
+    ids.add(candidate);
+    return candidate;
+  };
+
+  const samplePonds = structuredClone(initialData.ponds).map((pond) => ({
+    ...pond,
+    id: createSampleId('ponds', pond.id),
+  }));
+  const pondIdMap = new Map(initialData.ponds.map((pond, index) => [pond.id, samplePonds[index].id]));
+  const mapSampleRecords = (collection) => structuredClone(initialData[collection]).map((record) => ({
+    ...record,
+    id: createSampleId(collection, record.id),
+    pondId: pondIdMap.get(record.pondId) || record.pondId,
+  }));
+
+  return {
+    ...farmData,
+    ponds: [...farmData.ponds, ...samplePonds],
+    devices: [...farmData.devices, ...structuredClone(initialData.devices).map((device) => ({
+      ...device,
+      id: createSampleId('devices', device.id),
+      pondId: pondIdMap.get(device.pondId) || '',
+    }))],
+    feeds: [...farmData.feeds, ...mapSampleRecords('feeds')],
+    health: [...farmData.health, ...mapSampleRecords('health')],
+    harvests: [...farmData.harvests, ...mapSampleRecords('harvests')],
+    sampleDataSeeded: true,
   };
 }
 
@@ -146,9 +196,9 @@ function shell(content) {
   const userInitials = escapeHtml(displayName.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase());
   const roleName = employee() ? 'Nhân viên vận hành' : 'Quản lý trang trại';
   const farmDetails = `<span class="farm-avatar">${icon('pond')}</span><span class="farm-meta"><span class="farm-name">${escapeHtml(data.farmProfile.name)}</span><span class="farm-location">${escapeHtml(data.farmProfile.location)}</span></span>`;
-  const farmCard = employee()
-    ? `<div class="farm-switch">${farmDetails}</div>`
-    : `<button type="button" class="farm-switch farm-switch-editable" data-action="edit-farm" aria-label="Chỉnh sửa thông tin trang trại">${farmDetails}<span class="farm-edit-icon">${icon('edit')}</span></button>`;
+  const farmCard = canManageFarm()
+    ? `<button type="button" class="farm-switch farm-switch-editable" data-action="edit-farm" aria-label="Chỉnh sửa thông tin trang trại">${farmDetails}<span class="farm-edit-icon">${icon('edit')}</span></button>`
+    : `<div class="farm-switch">${farmDetails}</div>`;
   app.innerHTML = `
     <div class="app-shell light-shell ${activeView === 'overview' ? 'overview-shell' : ''}">
       <aside class="sidebar" id="sidebar">
@@ -174,7 +224,7 @@ function shell(content) {
             <button class="user-chip" data-action="logout" title="Đăng xuất"><span class="user-avatar">${userInitials}</span><span class="user-details"><span class="user-name">${displayName}</span><span class="user-role">${roleName} · Đăng xuất</span></span></button>
           </div>
         </header>
-        <section class="content">${content}</section>
+        <section class="content">${data.sampleDataSeeded ? '<div class="sample-data-notice">Đây là dữ liệu minh họa. Hãy chỉnh sửa hoặc xóa để thay bằng số liệu trang trại của bạn.</div>' : ''}${content}</section>
       </main>
     </div>`;
 }
@@ -185,6 +235,11 @@ function heading(kicker, title, subtitle, actions = '') {
 
 function button(label, action, primary = false, iconName = '') {
   return `<button class="button ${primary ? 'button-primary' : ''}" data-action="${action}">${iconName ? icon(iconName) : ''}${label}</button>`;
+}
+
+function recordActions(kind, id, editable = false) {
+  if (!canManageFarm()) return '';
+  return `<div class="table-actions">${editable ? `<button class="button button-small" data-action="edit-record" data-kind="${kind}" data-id="${escapeHtml(id)}" aria-label="Sửa bản ghi">${icon('edit')}</button>` : ''}<button class="button button-small button-danger" data-action="delete-record" data-kind="${kind}" data-id="${escapeHtml(id)}" aria-label="Xóa bản ghi">${icon('trash')}</button></div>`;
 }
 
 function statCard(label, value, foot, iconName, accent = 'var(--cyan)', iconBg = 'var(--cyan-soft)') {
@@ -320,7 +375,7 @@ function pondStatusCards() {
           <div class="pond-water-reading"><span>Độ mặn</span><strong>${salinity.toFixed(1)} <small>ppt</small></strong></div>
         </div>
       </div>
-      <div class="pond-status-card-footer"><span>${fmt(pond.area)} m² · ${growDays(pond)} ngày nuôi</span><div class="table-actions"><button class="button button-small" data-action="edit-pond" data-id="${escapeHtml(pond.id)}" aria-label="Sửa ${escapeHtml(pond.name)}" title="Sửa ao">${icon('edit')}</button>${!employee() ? `<button class="button button-small button-danger" data-action="delete-pond" data-id="${escapeHtml(pond.id)}" aria-label="Xóa ${escapeHtml(pond.name)}" title="Xóa ao">${icon('trash')}</button>` : ''}</div></div>
+      <div class="pond-status-card-footer"><span>${fmt(pond.area)} m² · ${growDays(pond)} ngày nuôi</span><div class="table-actions"><button class="button button-small" data-action="edit-pond" data-id="${escapeHtml(pond.id)}" aria-label="Sửa ${escapeHtml(pond.name)}" title="Sửa ao">${icon('edit')}</button>${canManageFarm() ? `<button class="button button-small button-danger" data-action="delete-pond" data-id="${escapeHtml(pond.id)}" aria-label="Xóa ${escapeHtml(pond.name)}" title="Xóa ao">${icon('trash')}</button>` : ''}</div></div>
     </article>`;
   }).join('');
 }
@@ -389,7 +444,7 @@ function overviewView() {
       <img class="overview-hero-image" src="assets/pond-scale.png" alt="Ảnh minh họa khu nuôi thủy sản">
       <div class="overview-hero-shade"></div>
       <div class="overview-hero-copy"><span class="overview-hero-kicker">QUẢN LÝ VÙNG NUÔI THÔNG MINH</span><h1>Aqua<span>Sense</span></h1><h2>Hệ thống quản lý nuôi trồng thủy sản thông minh</h2><p>Giám sát · Quản lý · Cảnh báo · Phát triển bền vững</p>
-        <div class="overview-hero-actions"><button class="overview-hero-cta" data-view="ponds">Khám phá ao nuôi <span>→</span></button><button class="overview-hero-secondary" data-action="export">Xuất báo cáo</button>${!employee() ? '<button class="overview-hero-secondary" data-action="add-pond">Thêm ao nuôi</button>' : ''}</div>
+        <div class="overview-hero-actions"><button class="overview-hero-cta" data-view="ponds">Khám phá ao nuôi <span>→</span></button><button class="overview-hero-secondary" data-action="export">Xuất báo cáo</button>${canManageFarm() ? '<button class="overview-hero-secondary" data-action="add-pond">Thêm ao nuôi</button>' : ''}</div>
       </div>
       <aside class="overview-hero-status"><div class="hero-status-heading"><span class="hero-status-dot"></span><div><span>Trạng thái hệ thống</span><strong>Dữ liệu đang đồng bộ</strong></div></div><div class="hero-status-divider"></div><div class="hero-scale-row"><span>Quy mô vùng nuôi</span><strong>${fmt(data.ponds.length)} ao · ${fmt(area)} m²</strong></div><div class="hero-scale-row"><span>Con giống đã thả</span><strong>${fmt(stockCount)} con</strong></div><small>Số liệu môi trường mang tính minh họa</small></aside>
     </section>
@@ -434,7 +489,7 @@ function pondsView() {
   const totalArea = data.ponds.reduce((sum, pond) => sum + Number(pond.area), 0);
   const fishPonds = data.ponds.filter((pond) => pond.species.toLowerCase().includes('cá')).length;
   const shrimpPonds = data.ponds.filter((pond) => pond.species.toLowerCase().includes('tôm')).length;
-  return `${heading('VẬN HÀNH', 'Quản lý ao nuôi', 'Quản lý thông tin ao, đối tượng nuôi và tình trạng sản xuất.', !employee() ? button('Thêm ao nuôi', 'add-pond', true, 'plus') : '')}
+  return `${heading('VẬN HÀNH', 'Quản lý ao nuôi', 'Quản lý thông tin ao, đối tượng nuôi và tình trạng sản xuất.', canManageFarm() ? button('Thêm ao nuôi', 'add-pond', true, 'plus') : '')}
     <div class="grid stats-grid">${statCard('Tổng số ao', `${data.ponds.length}<span class="metric-unit"> ao</span>`, 'Các ao trong vùng nuôi', 'pond')}${statCard('Ao cá', `${fishPonds}<span class="metric-unit"> ao</span>`, 'Đang nuôi thủy sản nước ngọt', 'fish', 'var(--green)', 'rgba(99,214,161,.12)')}${statCard('Ao tôm', `${shrimpPonds}<span class="metric-unit"> ao</span>`, 'Đang nuôi thủy sản nước lợ', 'fish', 'var(--amber)', 'rgba(242,185,104,.12)')}${statCard('Diện tích mặt nước', `${fmt(totalArea)}<span class="metric-unit"> m²</span>`, 'Tổng diện tích các ao', 'chart', 'var(--blue)', 'rgba(90,168,255,.12)')}</div>
     <article class="panel pond-quality-panel"><div class="panel-header"><div><div class="panel-title">Tình trạng chỉ số theo ao</div><div class="panel-caption">Biểu đồ tròn thể hiện số chỉ số môi trường trong ngưỡng hiện tại</div></div><div class="pond-quality-legend"><span><i class="pond-quality-key normal"></i>Trong ngưỡng</span><span><i class="pond-quality-key warning"></i>Cần kiểm tra</span></div></div><div class="pond-quality-grid">${data.ponds.length ? data.ponds.map(pondQualityDonut).join('') : '<div class="empty-state">Chưa có ao để thống kê.</div>'}</div></article>
     <div class="toolbar"><div class="toolbar-left"><input class="field-control search-input" id="pond-search" placeholder="Tìm theo tên ao, mã ao..." aria-label="Tìm ao nuôi">${'<select class="field-control" id="pond-filter"><option value="">Tất cả trạng thái</option><option>Đang nuôi</option><option>Cần theo dõi</option></select>'}</div><div class="toolbar-right"><span class="page-subtitle">${data.ponds.length} ao nuôi · ${fmt(data.ponds.reduce((sum, pond) => sum + Number(pond.area), 0))} m²</span></div></div>
@@ -446,7 +501,7 @@ function pondManagementRows(query = '', filter = '') {
   if (!ponds.length) return '<tr><td colspan="9"><div class="empty-state"><strong>Không tìm thấy ao nuôi</strong>Hãy thử thay đổi bộ lọc.</div></td></tr>';
   return ponds.map((pond) => {
     const alert = pondHasWaterAlert(pond);
-    return `<tr><td><span class="pond-name">${escapeHtml(pond.name)}</span><div class="pond-sub">${escapeHtml(pond.id)} · ${fmt(pond.stock)} con</div></td><td><span class="species-tag">${escapeHtml(pond.species)}</span></td><td>${fmt(pond.area)} m²</td><td>${dateText(pond.stocked)}<div class="pond-sub">${growDays(pond)} ngày nuôi</div></td><td>${pond.temp}°C</td><td>${pond.ph}</td><td>${pond.oxygen} mg/L</td><td><span class="status-pill ${alert ? 'warning' : ''}">${alert ? 'Cần theo dõi' : escapeHtml(pond.status)}</span></td><td><div class="table-actions"><button class="button" data-action="edit-pond" data-id="${escapeHtml(pond.id)}">${icon('edit')} Sửa</button>${!employee() ? `<button class="button button-danger" data-action="delete-pond" data-id="${escapeHtml(pond.id)}">${icon('trash')}</button>` : ''}</div></td></tr>`;
+    return `<tr><td><span class="pond-name">${escapeHtml(pond.name)}</span><div class="pond-sub">${escapeHtml(pond.id)} · ${fmt(pond.stock)} con</div></td><td><span class="species-tag">${escapeHtml(pond.species)}</span></td><td>${fmt(pond.area)} m²</td><td>${dateText(pond.stocked)}<div class="pond-sub">${growDays(pond)} ngày nuôi</div></td><td>${pond.temp}°C</td><td>${pond.ph}</td><td>${pond.oxygen} mg/L</td><td><span class="status-pill ${alert ? 'warning' : ''}">${alert ? 'Cần theo dõi' : escapeHtml(pond.status)}</span></td><td><div class="table-actions"><button class="button" data-action="edit-pond" data-id="${escapeHtml(pond.id)}">${icon('edit')} Sửa</button>${canManageFarm() ? `<button class="button button-danger" data-action="delete-pond" data-id="${escapeHtml(pond.id)}">${icon('trash')}</button>` : ''}</div></td></tr>`;
   }).join('');
 }
 
@@ -454,7 +509,7 @@ function devicesView() {
   const activeCount = data.devices.filter((device) => device.status === 'Đang hoạt động').length;
   const maintenanceCount = data.devices.filter((device) => device.status === 'Cần bảo trì').length;
   const offlineCount = data.devices.filter((device) => device.status === 'Ngoại tuyến').length;
-  return `${heading('VẬN HÀNH', 'Quản lý thiết bị', 'Theo dõi thiết bị theo ao và trạng thái · dữ liệu minh họa, chưa kết nối IoT.', !employee() ? button('Thêm thiết bị', 'add-device', true, 'plus') : '')}
+  return `${heading('VẬN HÀNH', 'Quản lý thiết bị', 'Theo dõi thiết bị theo ao và trạng thái · dữ liệu minh họa, chưa kết nối IoT.', canManageFarm() ? button('Thêm thiết bị', 'add-device', true, 'plus') : '')}
     <article class="panel device-overview-panel"><img class="device-overview-image" src="assets/aquaculture-equipment-overview.png" alt="Minh họa các thiết bị thường dùng trong trang trại nuôi tôm cá"><div class="device-overview-caption">Hình minh họa hệ thống thiết bị trong khu nuôi tôm, cá.</div></article>
     <div class="grid stats-grid">${statCard('Tổng thiết bị', `${data.devices.length}<span class="metric-unit"> thiết bị</span>`, 'Đã đăng ký trong hệ thống', 'pond')}${statCard('Đang hoạt động', `${activeCount}<span class="metric-unit"> thiết bị</span>`, 'Đang vận hành bình thường', 'check', 'var(--green)', 'rgba(99,214,161,.12)')}${statCard('Cần bảo trì', `${maintenanceCount}<span class="metric-unit"> thiết bị</span>`, 'Cần kiểm tra hoặc bảo dưỡng', 'alert', 'var(--amber)', 'rgba(242,185,104,.12)')}${statCard('Ngoại tuyến', `${offlineCount}<span class="metric-unit"> thiết bị</span>`, 'Chưa sẵn sàng sử dụng', 'water', 'var(--red)', 'rgba(255,119,122,.12)')}</div>
     <div class="toolbar"><div class="toolbar-left"><input class="field-control search-input" id="device-search" placeholder="Tìm tên, loại thiết bị, ao..." aria-label="Tìm thiết bị"><select class="field-control" id="device-filter"><option value="">Tất cả trạng thái</option><option>Đang hoạt động</option><option>Cần bảo trì</option><option>Ngoại tuyến</option></select></div><div class="toolbar-right"><span class="page-subtitle">${data.devices.length} thiết bị · dữ liệu đã đồng bộ</span></div></div>
@@ -470,7 +525,7 @@ function deviceManagementRows(query = '', filter = '') {
   return devices.map((device) => {
     const statusClass = device.status === 'Ngoại tuyến' ? 'danger' : device.status === 'Cần bảo trì' ? 'warning' : '';
     const image = deviceImageOptions.find((option) => option.value === deviceImageKey(device)) || deviceImageOptions[deviceImageOptions.length - 1];
-    return `<tr><td class="device-image-cell"><img class="device-thumbnail" src="${image.src}" alt="${escapeHtml(device.name)} · ${escapeHtml(image.alt)}"></td><td><span class="pond-name">${escapeHtml(device.id)}</span></td><td>${escapeHtml(device.name)}</td><td>${escapeHtml(device.type)}</td><td>${escapeHtml(device.pondId ? pondName(device.pondId) : 'Chưa gán ao')}</td><td>${dateText(device.lastChecked)}</td><td><span class="status-pill ${statusClass}">${escapeHtml(device.status)}</span></td><td><div class="table-actions">${!employee() ? `<button class="button button-small" data-action="edit-device" data-id="${escapeHtml(device.id)}" aria-label="Sửa ${escapeHtml(device.name)}">${icon('edit')}</button><button class="button button-small button-danger" data-action="delete-device" data-id="${escapeHtml(device.id)}" aria-label="Xóa ${escapeHtml(device.name)}">${icon('trash')}</button>` : '—'}</div></td></tr>`;
+    return `<tr><td class="device-image-cell"><img class="device-thumbnail" src="${image.src}" alt="${escapeHtml(device.name)} · ${escapeHtml(image.alt)}"></td><td><span class="pond-name">${escapeHtml(device.id)}</span></td><td>${escapeHtml(device.name)}</td><td>${escapeHtml(device.type)}</td><td>${escapeHtml(device.pondId ? pondName(device.pondId) : 'Chưa gán ao')}</td><td>${dateText(device.lastChecked)}</td><td><span class="status-pill ${statusClass}">${escapeHtml(device.status)}</span></td><td><div class="table-actions">${canManageFarm() ? `<button class="button button-small" data-action="edit-device" data-id="${escapeHtml(device.id)}" aria-label="Sửa ${escapeHtml(device.name)}">${icon('edit')}</button><button class="button button-small button-danger" data-action="delete-device" data-id="${escapeHtml(device.id)}" aria-label="Xóa ${escapeHtml(device.name)}">${icon('trash')}</button>` : '—'}</div></td></tr>`;
   }).join('');
 }
 
@@ -498,7 +553,7 @@ function waterView() {
       ].map(([label, color]) => `<span><i style="--trend-color:${color}"></i>${label}</span>`).join('')}</div></div></article>
       <article class="panel water-recent-alerts"><div class="panel-header"><div><div class="panel-title">Cảnh báo gần đây</div><div class="panel-caption">Từ chỉ số hiện tại của các ao</div></div><button class="panel-link" data-view="alerts">Xem tất cả →</button></div><div class="water-alert-list">${waterAlerts.length ? waterAlerts.map((alert) => `<div class="water-alert-row"><span class="water-alert-icon ${alert.type}">${icon(alert.type === 'danger' ? 'alert' : 'check')}</span><div class="water-alert-copy"><strong>${escapeHtml(alert.title)}</strong><small>${escapeHtml(alert.pond.name)} · ${escapeHtml(alert.metric)}</small></div><span class="water-alert-status ${alert.type}">${alert.type === 'danger' ? 'Cảnh báo' : 'Theo dõi'}</span></div>`).join('') : '<div class="water-alert-empty"><span class="water-alert-icon normal">' + icon('check') + '</span><div><strong>Chỉ số bình thường</strong><small>Chưa có cảnh báo môi trường.</small></div></div>'}</div></article>
     </div>
-    <div class="grid two-column water-details-grid"><article class="panel"><div class="panel-header"><div><div class="panel-title">Chỉ số theo ao nuôi</div><div class="panel-caption">Giá trị cập nhật gần nhất · dữ liệu demo</div></div></div><div class="table-panel"><table class="pond-table full-table water-table"><thead><tr><th>AO NUÔI</th><th>NHIỆT ĐỘ</th><th>pH</th><th>OXY (DO)</th><th>ĐỘ MẶN</th><th>ĐÁNH GIÁ</th></tr></thead><tbody>${data.ponds.map((pond) => { const warning = pondHasWaterAlert(pond); return `<tr><td><span class="pond-name">${escapeHtml(pond.name)}</span><div class="pond-sub">${escapeHtml(pond.id)}</div></td><td>${pond.temp}°C</td><td>${pond.ph}</td><td>${pond.oxygen} mg/L</td><td>${pond.salinity} ppt</td><td><span class="status-pill ${warning ? 'warning' : ''}">${warning ? 'Cần kiểm tra' : 'Ổn định'}</span></td></tr>`; }).join('') || '<tr><td colspan="6"><div class="empty-state">Chưa có ao nuôi.</div></td></tr>'}</tbody></table></div></article>
+    <div class="grid two-column water-details-grid"><article class="panel"><div class="panel-header"><div><div class="panel-title">Chỉ số theo ao nuôi</div><div class="panel-caption">Giá trị cập nhật gần nhất · dữ liệu demo</div></div></div><div class="table-panel"><table class="pond-table full-table water-table"><thead><tr><th>AO NUÔI</th><th>NHIỆT ĐỘ</th><th>pH</th><th>OXY (DO)</th><th>ĐỘ MẶN</th><th>ĐÁNH GIÁ</th><th>THAO TÁC</th></tr></thead><tbody>${data.ponds.map((pond) => { const warning = pondHasWaterAlert(pond); return `<tr><td><span class="pond-name">${escapeHtml(pond.name)}</span><div class="pond-sub">${escapeHtml(pond.id)}</div></td><td>${pond.temp}°C</td><td>${pond.ph}</td><td>${pond.oxygen} mg/L</td><td>${pond.salinity} ppt</td><td><span class="status-pill ${warning ? 'warning' : ''}">${warning ? 'Cần kiểm tra' : 'Ổn định'}</span></td><td><button class="button button-small" data-action="edit-water" data-id="${escapeHtml(pond.id)}" aria-label="Sửa chỉ số ${escapeHtml(pond.name)}">${icon('edit')}</button></td></tr>`; }).join('') || '<tr><td colspan="7"><div class="empty-state">Chưa có ao nuôi.</div></td></tr>'}</tbody></table></div></article>
       <article class="panel"><div class="panel-header"><div><div class="panel-title">Ngưỡng đang áp dụng</div><div class="panel-caption">Mốc minh họa, cần điều chỉnh theo loài và giai đoạn nuôi</div></div></div><div class="panel-body"><div class="summary-row"><span>Nhiệt độ nước</span><strong>${limits.tempMin}–${limits.tempMax}°C</strong></div><div class="summary-row"><span>Độ pH</span><strong>${limits.phMin}–${limits.phMax}</strong></div><div class="summary-row"><span>Oxy hòa tan</span><strong>≥ ${limits.oxygenMin} mg/L</strong></div><div class="summary-row"><span>Độ mặn (ao tôm)</span><strong>${limits.salinityMin}–${limits.salinityMax} ppt</strong></div><p class="health-note">Số liệu trong ứng dụng là dữ liệu mô phỏng để minh họa luồng vận hành, không thay thế tư vấn chuyên môn hoặc thiết bị đo thực tế.</p></div></article></div>`;
 }
 
@@ -506,7 +561,7 @@ function feedsView() {
   const total = data.feeds.reduce((sum, record) => sum + Number(record.cost), 0);
   return `${heading('VẬN HÀNH', 'Quản lý thức ăn', 'Ghi nhận lịch cho ăn và theo dõi chi phí thức ăn theo ao.', button('Ghi lần cho ăn', 'add-feed', true, 'plus'))}
     <div class="grid stats-grid">${statCard('Tổng thức ăn đã ghi', `${fmt(data.feeds.reduce((sum, row) => sum + Number(row.amount), 0))}<span class="metric-unit"> kg</span>`, 'Tổng lượng theo nhật ký', 'feed')}${statCard('Chi phí thức ăn', money(total), 'Tổng các lần ghi nhận', 'chart', 'var(--blue)', 'rgba(90,168,255,.12)')}${statCard('Lần cho ăn', `${data.feeds.length}<span class="metric-unit"> lần</span>`, 'Trong nhật ký hiện tại', 'water', 'var(--green)', 'rgba(99,214,161,.12)')}${statCard('Ao đang nuôi', `${data.ponds.length}<span class="metric-unit"> ao</span>`, 'Có thể ghi nhận cho ăn', 'pond')}</div>
-    <article class="panel"><div class="panel-header"><div><div class="panel-title">Nhật ký cho ăn</div><div class="panel-caption">Lịch sử ghi nhận lượng và chi phí thức ăn</div></div></div><div class="table-panel"><table class="pond-table full-table"><thead><tr><th>NGÀY</th><th>AO NUÔI</th><th>LOẠI THỨC ĂN</th><th>LƯỢNG</th><th>CHI PHÍ</th><th>GHI CHÚ</th><th></th></tr></thead><tbody>${data.feeds.length ? data.feeds.map((row) => `<tr><td>${dateText(row.date)}</td><td><span class="pond-name">${escapeHtml(pondName(row.pondId))}</span></td><td>${escapeHtml(row.food)}</td><td>${fmt(row.amount)} kg</td><td>${money(row.cost)}</td><td>${escapeHtml(row.note || '—')}</td><td>${!employee() ? `<button class="button button-small button-danger" data-action="delete-record" data-kind="feeds" data-id="${escapeHtml(row.id)}">${icon('trash')}</button>` : ''}</td></tr>`).join('') : '<tr><td colspan="7"><div class="empty-state"><strong>Chưa có nhật ký cho ăn</strong>Thêm lần cho ăn đầu tiên để theo dõi chi phí.</div></td></tr>'}</tbody></table></div></article>`;
+    <article class="panel"><div class="panel-header"><div><div class="panel-title">Nhật ký cho ăn</div><div class="panel-caption">Lịch sử ghi nhận lượng và chi phí thức ăn</div></div></div><div class="table-panel"><table class="pond-table full-table"><thead><tr><th>NGÀY</th><th>AO NUÔI</th><th>LOẠI THỨC ĂN</th><th>LƯỢNG</th><th>CHI PHÍ</th><th>GHI CHÚ</th><th></th></tr></thead><tbody>${data.feeds.length ? data.feeds.map((row) => `<tr><td>${dateText(row.date)}</td><td><span class="pond-name">${escapeHtml(pondName(row.pondId))}</span></td><td>${escapeHtml(row.food)}</td><td>${fmt(row.amount)} kg</td><td>${money(row.cost)}</td><td>${escapeHtml(row.note || '—')}</td><td>${recordActions('feeds', row.id)}</td></tr>`).join('') : '<tr><td colspan="7"><div class="empty-state"><strong>Chưa có nhật ký cho ăn</strong>Thêm lần cho ăn đầu tiên để theo dõi chi phí.</div></td></tr>'}</tbody></table></div></article>`;
 }
 
 function healthView() {
@@ -538,7 +593,7 @@ function healthView() {
       </div></article>
       <article class="panel health-detail-panel"><div class="panel-header"><div><div class="panel-title">Thông tin chi tiết</div></div></div><div class="panel-body">${details}</div></article>
     </div>
-    <article class="panel health-log-panel"><div class="panel-header"><div><div class="panel-title">Nhật ký sức khỏe</div><div class="panel-caption">Dấu hiệu, hướng xử lý và trạng thái theo dõi</div></div></div><div class="table-panel"><table class="pond-table full-table"><thead><tr><th>NGÀY</th><th>AO NUÔI</th><th>GHI NHẬN</th><th>HƯỚNG XỬ LÝ</th><th>CHI PHÍ</th><th>TRẠNG THÁI</th><th></th></tr></thead><tbody>${data.health.length ? data.health.map((row) => `<tr><td>${dateText(row.date)}</td><td>${escapeHtml(pondName(row.pondId))}</td><td>${escapeHtml(row.issue)}</td><td>${escapeHtml(row.treatment)}</td><td>${money(row.cost)}</td><td><span class="status-pill ${row.status === 'Đang điều trị' ? 'danger' : row.status === 'Đang theo dõi' ? 'warning' : ''}">${escapeHtml(row.status)}</span></td><td>${!employee() ? `<button class="button button-small button-danger" data-action="delete-record" data-kind="health" data-id="${escapeHtml(row.id)}">${icon('trash')}</button>` : ''}</td></tr>`).join('') : '<tr><td colspan="7"><div class="empty-state">Chưa có ghi nhận sức khỏe.</div></td></tr>'}</tbody></table></div></article>`;
+    <article class="panel health-log-panel"><div class="panel-header"><div><div class="panel-title">Nhật ký sức khỏe</div><div class="panel-caption">Dấu hiệu, hướng xử lý và trạng thái theo dõi</div></div></div><div class="table-panel"><table class="pond-table full-table"><thead><tr><th>NGÀY</th><th>AO NUÔI</th><th>GHI NHẬN</th><th>HƯỚNG XỬ LÝ</th><th>CHI PHÍ</th><th>TRẠNG THÁI</th><th>THAO TÁC</th></tr></thead><tbody>${data.health.length ? data.health.map((row) => `<tr><td>${dateText(row.date)}</td><td>${escapeHtml(pondName(row.pondId))}</td><td>${escapeHtml(row.issue)}</td><td>${escapeHtml(row.treatment)}</td><td>${money(row.cost)}</td><td><span class="status-pill ${row.status === 'Đang điều trị' ? 'danger' : row.status === 'Đang theo dõi' ? 'warning' : ''}">${escapeHtml(row.status)}</span></td><td>${recordActions('health', row.id, true)}</td></tr>`).join('') : '<tr><td colspan="7"><div class="empty-state">Chưa có ghi nhận sức khỏe.</div></td></tr>'}</tbody></table></div></article>`;
 }
 
 function harvestView() {
@@ -546,7 +601,7 @@ function harvestView() {
   const revenue = data.harvests.reduce((sum, row) => sum + Number(row.quantity) * Number(row.price), 0);
   return `${heading('SẢN XUẤT', 'Thu hoạch', 'Ghi nhận sản lượng, đơn giá và doanh thu theo từng ao.', button('Ghi thu hoạch', 'add-harvest', true, 'plus'))}
     <div class="grid stats-grid">${statCard('Sản lượng thu hoạch', `${fmt(total)}<span class="metric-unit"> kg</span>`, `${data.harvests.length} đợt ghi nhận`, 'harvest')}${statCard('Doanh thu dự kiến', money(revenue), 'Tính theo số lượng × đơn giá', 'chart', 'var(--green)', 'rgba(99,214,161,.12)')}${statCard('Số đợt thu', `${data.harvests.length}<span class="metric-unit"> đợt</span>`, 'Tất cả ao nuôi', 'pond', 'var(--blue)', 'rgba(90,168,255,.12)')}${statCard('Sản lượng bình quân', `${data.harvests.length ? Math.round(total / data.harvests.length) : 0}<span class="metric-unit"> kg/đợt</span>`, 'Theo dữ liệu đang lưu', 'feed')}</div>
-    <article class="panel"><div class="panel-header"><div><div class="panel-title">Nhật ký thu hoạch</div><div class="panel-caption">Sản lượng và doanh thu theo lần thu</div></div></div><div class="table-panel"><table class="pond-table full-table"><thead><tr><th>NGÀY</th><th>AO NUÔI</th><th>SẢN LƯỢNG</th><th>ĐƠN GIÁ</th><th>DOANH THU</th><th>GHI CHÚ</th><th></th></tr></thead><tbody>${data.harvests.length ? data.harvests.map((row) => `<tr><td>${dateText(row.date)}</td><td>${escapeHtml(pondName(row.pondId))}</td><td>${fmt(row.quantity)} kg</td><td>${money(row.price)}/kg</td><td>${money(row.quantity * row.price)}</td><td>${escapeHtml(row.note || '—')}</td><td>${!employee() ? `<button class="button button-small button-danger" data-action="delete-record" data-kind="harvests" data-id="${escapeHtml(row.id)}">${icon('trash')}</button>` : ''}</td></tr>`).join('') : '<tr><td colspan="7"><div class="empty-state">Chưa có dữ liệu thu hoạch.</div></td></tr>'}</tbody></table></div></article>`;
+    <article class="panel"><div class="panel-header"><div><div class="panel-title">Nhật ký thu hoạch</div><div class="panel-caption">Sản lượng và doanh thu theo lần thu</div></div></div><div class="table-panel"><table class="pond-table full-table"><thead><tr><th>NGÀY</th><th>AO NUÔI</th><th>SẢN LƯỢNG</th><th>ĐƠN GIÁ</th><th>DOANH THU</th><th>GHI CHÚ</th><th>THAO TÁC</th></tr></thead><tbody>${data.harvests.length ? data.harvests.map((row) => `<tr><td>${dateText(row.date)}</td><td>${escapeHtml(pondName(row.pondId))}</td><td>${fmt(row.quantity)} kg</td><td>${money(row.price)}/kg</td><td>${money(row.quantity * row.price)}</td><td>${escapeHtml(row.note || '—')}</td><td>${recordActions('harvests', row.id, true)}</td></tr>`).join('') : '<tr><td colspan="7"><div class="empty-state">Chưa có dữ liệu thu hoạch.</div></td></tr>'}</tbody></table></div></article>`;
 }
 
 function reportsView() {
@@ -585,7 +640,7 @@ function reportsView() {
 function alertsView() {
   const alerts = getAlerts();
   const criticalCount = alerts.filter((alert) => alert.type === 'danger').length;
-  const controls = `${!employee() ? button('Cài đặt ngưỡng', 'set-thresholds', false, 'edit') : ''}<span class="status-pill">Đang theo dõi tự động</span>`;
+  const controls = `${canManageFarm() ? button('Cài đặt ngưỡng', 'set-thresholds', false, 'edit') : ''}<span class="status-pill">Đang theo dõi tự động</span>`;
   return `${heading('GIÁM SÁT', 'Cảnh báo thông minh', 'Cảnh báo từ ngưỡng môi trường đã cài đặt và nhật ký sức khỏe.', controls)}
     <div class="grid stats-grid">${statCard('Cảnh báo đang hoạt động', `${alerts.length}<span class="metric-unit"> mục</span>`, 'Tự tính từ dữ liệu ao nuôi', 'alert', alerts.length ? 'var(--amber)' : 'var(--green)', alerts.length ? 'rgba(242,185,104,.12)' : 'rgba(99,214,161,.12)')}${statCard('Ao cần chú ý', `${new Set(alerts.map((item) => item.pond.name)).size}<span class="metric-unit"> ao</span>`, 'Bao gồm theo dõi sức khỏe', 'pond')}${statCard('Ngưỡng tham khảo', '4<span class="metric-unit"> chỉ số</span>', 'Nhiệt độ · pH · DO · độ mặn', 'water', 'var(--blue)', 'rgba(90,168,255,.12)')}${statCard('Kết nối cảm biến', 'Demo', 'Chưa kết nối thiết bị thực tế', 'chart', 'var(--amber)', 'rgba(242,185,104,.12)')}</div>
     <div class="alert-summary-banner ${alerts.length ? 'has-alerts' : ''}"><span class="alert-summary-icon">${icon(alerts.length ? 'alert' : 'water')}</span><strong>${alerts.length ? `${alerts.length} cảnh báo cần lưu ý` : 'Chưa có cảnh báo cần xử lý'}</strong><span>${criticalCount ? `${criticalCount} cảnh báo môi trường cần kiểm tra sớm.` : 'Các chỉ số hiện nằm trong ngưỡng minh họa.'}</span></div>
@@ -609,13 +664,13 @@ function renderLogin(error = '') {
       <div class="login-title">${registering ? 'Tạo tài khoản' : 'Chào mừng trở lại'}</div><p class="login-copy">${registering ? 'Đăng ký để bắt đầu quản lý vùng nuôi của bạn.' : 'Đăng nhập vào bảng điều khiển AquaSense.'}</p>
       <div class="auth-tabs" role="tablist" aria-label="Đăng nhập hoặc đăng ký"><button class="auth-tab ${!registering ? 'active' : ''}" type="button" role="tab" aria-selected="${!registering}" data-auth-mode="login">Đăng nhập</button><button class="auth-tab ${registering ? 'active' : ''}" type="button" role="tab" aria-selected="${registering}" data-auth-mode="register">Đăng ký</button></div>
       <form class="login-form" id="login-form" data-mode="${registering ? 'register' : 'login'}">
-        ${registering ? '<label>Tên đăng nhập<input class="field-control" name="username" autocomplete="username" minlength="3" maxlength="30" pattern="[A-Za-z0-9._\\-]{3,30}" placeholder="Tên đăng nhập" required></label><label>Email Gmail<input class="field-control" name="email" type="email" autocomplete="email" maxlength="254" placeholder="tenban@gmail.com" required></label>' : '<label>Tên đăng nhập hoặc Gmail<input class="field-control" name="login" autocomplete="username" maxlength="254" placeholder="Tên đăng nhập hoặc Gmail" required></label>'}
-        <label>Mật khẩu<input class="field-control" name="password" type="password" autocomplete="${registering ? 'new-password' : 'current-password'}" minlength="${registering ? '6' : '1'}" placeholder="${registering ? 'Ít nhất 6 ký tự' : 'Nhập mật khẩu'}" required></label>
-        ${registering ? '<label>Xác nhận mật khẩu<input class="field-control" name="confirmPassword" type="password" autocomplete="new-password" minlength="6" placeholder="Nhập lại mật khẩu" required></label>' : '<div class="auth-options"><label class="remember-label"><input type="checkbox" name="remember" checked> Ghi nhớ đăng nhập</label></div>'}
+        ${registering ? '<label>Tên đăng nhập<input class="field-control" name="username" autocomplete="username" minlength="3" maxlength="30" pattern="[A-Za-z0-9._\\-]{3,30}" placeholder="Tên đăng nhập" required></label><label>Email bất kỳ<input class="field-control" name="email" type="email" autocomplete="email" maxlength="254" placeholder="tenban@gmail.com" required></label>' : '<label>Tên đăng nhập hoặc email<input class="field-control" name="login" autocomplete="username" maxlength="254" placeholder="Tên đăng nhập hoặc email" required></label>'}
+        <label>Mật khẩu<input class="field-control" name="password" type="password" autocomplete="${registering ? 'new-password' : 'current-password'}" minlength="${registering ? '8' : '1'}" placeholder="${registering ? 'Ít nhất 8 ký tự' : 'Nhập mật khẩu'}" required></label>
+        ${registering ? '<label>Xác nhận mật khẩu<input class="field-control" name="confirmPassword" type="password" autocomplete="new-password" minlength="8" placeholder="Nhập lại mật khẩu" required></label>' : '<div class="auth-options"><label class="remember-label"><input type="checkbox" name="remember" checked> Ghi nhớ đăng nhập</label></div>'}
         <div class="error-message" role="alert">${escapeHtml(error)}</div>
         <button class="button button-primary login-submit" type="submit">${registering ? 'Tạo tài khoản' : 'Đăng nhập'}</button>
       </form>
-      ${registering ? '<p class="login-hint">Tài khoản đăng ký mới được cấp quyền <strong>nhân viên</strong>.</p>' : ''}
+      ${registering ? '<p class="login-hint">Chấp nhận Gmail, Gmail alias dạng <strong>tenban+nhan@gmail.com</strong> hoặc email tạm hợp lệ. Tài khoản mới được cấp quyền <strong>nhân viên</strong>.</p>' : ''}
       <p class="auth-security-note">${configured ? 'Đăng nhập bảo mật qua Supabase; dữ liệu được đồng bộ trên máy chủ.' : 'Backend chưa được cấu hình. Hãy nhập URL dự án và khóa công khai Supabase vào supabase-config.js.'}</p>
     </div></section>
   </div></main>`;
@@ -679,7 +734,7 @@ function pondFields(pond = {}) {
 }
 
 function openThresholds() {
-  if (employee()) return notify('Chỉ quản trị viên có thể cài đặt ngưỡng.', true);
+  if (!canManageFarm()) return notify('Vui lòng đăng nhập để quản lý trang trại.', true);
   const limits = data.thresholds;
   const fields = field('tempMin', 'Nhiệt độ tối thiểu (°C)', limits.tempMin, 'number', { min: 0, step: .1 }) +
     field('tempMax', 'Nhiệt độ tối đa (°C)', limits.tempMax, 'number', { min: 0, step: .1 }) +
@@ -700,7 +755,7 @@ function openThresholds() {
 }
 
 function openFarmForm() {
-  if (employee()) return notify('Chỉ quản trị viên có thể chỉnh sửa thông tin trang trại.', true);
+  if (!canManageFarm()) return notify('Vui lòng đăng nhập để chỉnh sửa trang trại.', true);
   const fields = field('name', 'Tên trang trại', data.farmProfile.name, 'text', { placeholder: 'VD: Thủy sản Minh Phú' }) +
     field('location', 'Địa điểm', data.farmProfile.location, 'text', { placeholder: 'VD: Cà Mau · Việt Nam' });
   showModal('Chỉnh sửa trang trại', 'Cập nhật tên và địa điểm hiển thị trong khu vực trang trại.', fields, 'Lưu thay đổi', (values) => {
@@ -716,7 +771,7 @@ function openFarmForm() {
 }
 
 function openDeviceForm(device = null) {
-  if (employee()) return notify('Tài khoản nhân viên không có quyền quản lý thiết bị.', true);
+  if (!canManageFarm()) return notify('Vui lòng đăng nhập để quản lý thiết bị.', true);
   const pondOptions = [{ value: '', label: 'Chưa gán ao' }, ...data.ponds.map((pond) => ({ value: pond.id, label: `${pond.name} (${pond.id})` }))];
   if (device?.pondId && !data.ponds.some((pond) => pond.id === device.pondId)) {
     pondOptions.push({ value: device.pondId, label: 'Ao đã xóa' });
@@ -760,7 +815,7 @@ function openDeviceForm(device = null) {
 }
 
 function openAddPond(pond = null) {
-  if (employee()) return notify('Tài khoản nhân viên không có quyền quản lý thông tin ao.', true);
+  if (!canManageFarm()) return notify('Vui lòng đăng nhập để quản lý ao nuôi.', true);
   showModal(pond ? 'Cập nhật ao nuôi' : 'Thêm ao nuôi', 'Thông tin ao được lưu cục bộ trên trình duyệt.', pondFields(pond || {}), pond ? 'Lưu thay đổi' : 'Thêm ao', (values) => {
     const record = { ...values, area: Number(values.area), stock: Number(values.stock || 0), temp: pond?.temp ?? 28, ph: pond?.ph ?? 7.6, oxygen: pond?.oxygen ?? 5.5, salinity: pond?.salinity ?? (values.species.toLowerCase().includes('tôm') ? 18 : 0) };
     if (pond) Object.assign(pond, record);
@@ -769,31 +824,69 @@ function openAddPond(pond = null) {
   });
 }
 
-function openRecordForm(kind) {
+function openRecordForm(kind, record = null) {
   if (!data.ponds.length) return notify('Hãy thêm ao nuôi trước khi ghi nhận.', true);
   const pondOptions = data.ponds.map((pond) => ({ value: pond.id, label: `${pond.name} (${pond.id})` }));
   const today = new Date().toISOString().slice(0, 10);
-  if (kind === 'feeding') showModal('Ghi lần cho ăn', 'Ghi nhận lượng thức ăn và chi phí cho ao nuôi.', field('pondId', 'Ao nuôi', pondOptions[0].value, 'text', { values: pondOptions }) + field('date', 'Ngày cho ăn', today, 'date') + field('food', 'Loại thức ăn', '', 'text', { placeholder: 'VD: Thức ăn viên 40% đạm' }) + field('amount', 'Lượng thức ăn (kg)', '', 'number', { min: .1, step: .1 }) + field('cost', 'Chi phí (đ)', '', 'number', { min: 0, step: 1000 }) + field('note', 'Ghi chú', '', 'text', { required: false, full: true }), 'Lưu nhật ký', (values) => {
-    data.feeds.unshift({ ...values, id: `F-${Date.now().toString().slice(-5)}`, amount: Number(values.amount), cost: Number(values.cost) });
-    saveAndRender('Đã lưu nhật ký cho ăn.');
-  });
-  if (kind === 'health') showModal('Thêm ghi nhận sức khỏe', 'Ghi dấu hiệu, biện pháp chăm sóc và trạng thái.', field('pondId', 'Ao nuôi', pondOptions[0].value, 'text', { values: pondOptions }) + field('date', 'Ngày ghi nhận', today, 'date') + field('issue', 'Dấu hiệu / tình trạng', '', 'text', { placeholder: 'Mô tả quan sát' }) + field('status', 'Trạng thái', 'Đang theo dõi', 'text', { values: [{ value: 'Đang theo dõi', label: 'Đang theo dõi' }, { value: 'Đang điều trị', label: 'Đang điều trị' }, { value: 'Đã xử lý', label: 'Đã xử lý' }] }) + field('treatment', 'Hướng xử lý / chăm sóc', '', 'text', { full: true }) + field('cost', 'Chi phí (đ)', '0', 'number', { min: 0, step: 1000 }), 'Lưu ghi nhận', (values) => {
-    data.health.unshift({ ...values, id: `H-${Date.now().toString().slice(-5)}`, cost: Number(values.cost) });
-    saveAndRender('Đã lưu ghi nhận sức khỏe.');
-  });
-  if (kind === 'harvest') showModal('Ghi nhận thu hoạch', 'Nhập sản lượng và đơn giá để tính doanh thu.', field('pondId', 'Ao nuôi', pondOptions[0].value, 'text', { values: pondOptions }) + field('date', 'Ngày thu hoạch', today, 'date') + field('quantity', 'Sản lượng (kg)', '', 'number', { min: .1, step: .1 }) + field('price', 'Đơn giá (đ/kg)', '', 'number', { min: 0, step: 1000 }) + field('note', 'Ghi chú', '', 'text', { required: false, full: true }), 'Lưu thu hoạch', (values) => {
-    data.harvests.unshift({ ...values, id: `T-${Date.now().toString().slice(-5)}`, quantity: Number(values.quantity), price: Number(values.price) });
-    saveAndRender('Đã lưu đợt thu hoạch.');
-  });
-  if (kind === 'water') showModal('Cập nhật chỉ số nước', 'Nhập số đo thủ công; ứng dụng chưa kết nối cảm biến IoT.', field('pondId', 'Ao nuôi', pondOptions[0].value, 'text', { values: pondOptions }) + field('temp', 'Nhiệt độ (°C)', '', 'number', { step: .1 }) + field('ph', 'Độ pH', '', 'number', { min: 0, max: 14, step: .1 }) + field('oxygen', 'Oxy hòa tan (mg/L)', '', 'number', { min: 0, step: .1 }) + field('salinity', 'Độ mặn (ppt)', '', 'number', { min: 0, step: .1 }), 'Cập nhật chỉ số', (values) => {
-    const pond = data.ponds.find((item) => item.id === values.pondId);
-    ['temp', 'ph', 'oxygen', 'salinity'].forEach((key) => { if (values[key] !== '') pond[key] = Number(values[key]); });
-    saveAndRender('Đã cập nhật chỉ số môi trường.');
-  });
+
+  if (kind === 'feeding') showModal('Ghi lần cho ăn', 'Ghi nhận lượng thức ăn và chi phí cho ao nuôi.',
+    field('pondId', 'Ao nuôi', pondOptions[0].value, 'text', { values: pondOptions }) +
+    field('date', 'Ngày cho ăn', today, 'date') +
+    field('food', 'Loại thức ăn', '', 'text', { placeholder: 'VD: Thức ăn viên 40% đạm' }) +
+    field('amount', 'Lượng thức ăn (kg)', '', 'number', { min: .1, step: .1 }) +
+    field('cost', 'Chi phí (đ)', '', 'number', { min: 0, step: 1000 }) +
+    field('note', 'Ghi chú', '', 'text', { required: false, full: true }),
+    'Lưu nhật ký', (values) => {
+      data.feeds.unshift({ ...values, id: `F-${Date.now().toString().slice(-5)}`, amount: Number(values.amount), cost: Number(values.cost) });
+      saveAndRender('Đã lưu nhật ký cho ăn.');
+    });
+
+  if (kind === 'health') showModal(record ? 'Sửa ghi nhận sức khỏe' : 'Thêm ghi nhận sức khỏe', 'Ghi dấu hiệu, biện pháp chăm sóc và trạng thái.',
+    field('pondId', 'Ao nuôi', record?.pondId || pondOptions[0].value, 'text', { values: pondOptions }) +
+    field('date', 'Ngày ghi nhận', record?.date || today, 'date') +
+    field('issue', 'Dấu hiệu / tình trạng', record?.issue || '', 'text', { placeholder: 'Mô tả quan sát' }) +
+    field('status', 'Trạng thái', record?.status || 'Đang theo dõi', 'text', { values: [{ value: 'Đang theo dõi', label: 'Đang theo dõi' }, { value: 'Đang điều trị', label: 'Đang điều trị' }, { value: 'Đã xử lý', label: 'Đã xử lý' }] }) +
+    field('treatment', 'Hướng xử lý / chăm sóc', record?.treatment || '', 'text', { full: true }) +
+    field('cost', 'Chi phí (đ)', record?.cost ?? 0, 'number', { min: 0, step: 1000 }),
+    record ? 'Lưu thay đổi' : 'Lưu ghi nhận', (values) => {
+      const updated = { ...values, id: record?.id || `H-${Date.now().toString().slice(-5)}`, cost: Number(values.cost) };
+      if (record) Object.assign(record, updated);
+      else data.health.unshift(updated);
+      saveAndRender(record ? 'Đã cập nhật ghi nhận sức khỏe.' : 'Đã lưu ghi nhận sức khỏe.');
+    });
+
+  if (kind === 'harvest') showModal(record ? 'Sửa đợt thu hoạch' : 'Ghi nhận thu hoạch', 'Nhập sản lượng và đơn giá để tính doanh thu.',
+    field('pondId', 'Ao nuôi', record?.pondId || pondOptions[0].value, 'text', { values: pondOptions }) +
+    field('date', 'Ngày thu hoạch', record?.date || today, 'date') +
+    field('quantity', 'Sản lượng (kg)', record?.quantity ?? '', 'number', { min: .1, step: .1 }) +
+    field('price', 'Đơn giá (đ/kg)', record?.price ?? '', 'number', { min: 0, step: 1000 }) +
+    field('note', 'Ghi chú', record?.note || '', 'text', { required: false, full: true }),
+    record ? 'Lưu thay đổi' : 'Lưu thu hoạch', (values) => {
+      const updated = { ...values, id: record?.id || `T-${Date.now().toString().slice(-5)}`, quantity: Number(values.quantity), price: Number(values.price) };
+      if (record) Object.assign(record, updated);
+      else data.harvests.unshift(updated);
+      saveAndRender(record ? 'Đã cập nhật đợt thu hoạch.' : 'Đã lưu đợt thu hoạch.');
+    });
+
+  if (kind === 'water') showModal(record ? 'Sửa chỉ số nước' : 'Cập nhật chỉ số nước', 'Nhập số đo thủ công; ứng dụng chưa kết nối cảm biến IoT.',
+    field('pondId', 'Ao nuôi', record?.id || pondOptions[0].value, 'text', { values: pondOptions }) +
+    field('temp', 'Nhiệt độ (°C)', record?.temp ?? '', 'number', { step: .1 }) +
+    field('ph', 'Độ pH', record?.ph ?? '', 'number', { min: 0, max: 14, step: .1 }) +
+    field('oxygen', 'Oxy hòa tan (mg/L)', record?.oxygen ?? '', 'number', { min: 0, step: .1 }) +
+    field('salinity', 'Độ mặn (ppt)', record?.salinity ?? '', 'number', { min: 0, step: .1 }),
+    'Lưu chỉ số', (values) => {
+      const pond = data.ponds.find((item) => item.id === values.pondId);
+      if (!pond) {
+        notify('Không tìm thấy ao nuôi để cập nhật chỉ số.', true);
+        return false;
+      }
+      ['temp', 'ph', 'oxygen', 'salinity'].forEach((key) => { if (values[key] !== '') pond[key] = Number(values[key]); });
+      saveAndRender('Đã cập nhật chỉ số môi trường.');
+    });
 }
 
 function deletePond(id) {
-  if (employee()) return notify('Tài khoản nhân viên không có quyền xóa ao.', true);
+  if (!canManageFarm()) return notify('Vui lòng đăng nhập để xóa ao.', true);
   const pond = data.ponds.find((item) => item.id === id);
   if (!pond || !window.confirm(`Xóa ${pond.name}? Nhật ký cũ được giữ lại; thiết bị gán vào ao sẽ chuyển thành chưa gán.`)) return;
   data.ponds = data.ponds.filter((item) => item.id !== id);
@@ -804,7 +897,7 @@ function deletePond(id) {
 }
 
 function deleteDevice(id) {
-  if (employee()) return notify('Tài khoản nhân viên không có quyền xóa thiết bị.', true);
+  if (!canManageFarm()) return notify('Vui lòng đăng nhập để xóa thiết bị.', true);
   const device = data.devices.find((item) => item.id === id);
   if (!device || !window.confirm(`Xóa thiết bị ${device.name}?`)) return;
   data.devices = data.devices.filter((item) => item.id !== id);
@@ -812,7 +905,7 @@ function deleteDevice(id) {
 }
 
 function deleteRecord(kind, id) {
-  if (employee()) return notify('Tài khoản nhân viên không có quyền xóa bản ghi.', true);
+  if (!canManageFarm()) return notify('Vui lòng đăng nhập để xóa bản ghi.', true);
   const record = data[kind].find((item) => item.id === id);
   if (!record || !window.confirm('Bạn có chắc muốn xóa bản ghi này?')) return;
   data[kind] = data[kind].filter((item) => item.id !== id);
@@ -887,6 +980,12 @@ document.addEventListener('click', (event) => {
   if (action === 'add-health') openRecordForm('health');
   if (action === 'add-harvest') openRecordForm('harvest');
   if (action === 'record-water') openRecordForm('water');
+  if (action === 'edit-water') openRecordForm('water', data.ponds.find((pond) => pond.id === id));
+  if (action === 'edit-record') {
+    const collection = kind === 'health' ? data.health : kind === 'harvests' ? data.harvests : null;
+    const record = collection?.find((item) => item.id === id);
+    if (record) openRecordForm(kind === 'health' ? 'health' : 'harvest', record);
+  }
   if (action === 'set-thresholds') openThresholds();
   if (action === 'delete-record') deleteRecord(kind, id);
   if (action === 'export') exportCsv();
@@ -916,16 +1015,14 @@ document.addEventListener('submit', (event) => {
         const email = String(form.get('email') || '').trim().toLowerCase();
         const confirmPassword = String(form.get('confirmPassword') || '');
         if (!/^[a-z0-9._-]{3,30}$/.test(username)) throw new Error('Tên đăng nhập cần 3–30 ký tự: chữ, số, dấu chấm, gạch dưới hoặc gạch ngang.');
-        if (!/^[a-z0-9._%+-]+@gmail\.com$/i.test(email)) throw new Error('Vui lòng nhập địa chỉ Gmail hợp lệ, ví dụ tenban@gmail.com.');
-        if (password.length < 6) throw new Error('Mật khẩu cần ít nhất 6 ký tự.');
+        if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Vui lòng nhập địa chỉ email hợp lệ.');
+        if (password.length < 8) throw new Error('Mật khẩu cần ít nhất 8 ký tự.');
         if (password !== confirmPassword) throw new Error('Mật khẩu xác nhận chưa khớp.');
         const result = await window.aquasenseBackend.signUp(email, password, username);
-        session = result.access_token ? result : null;
-        if (!session) {
-          loginMode = 'login';
-          showError('Đăng ký thành công. Hãy xác minh địa chỉ Gmail rồi đăng nhập.');
-          return;
+        if (!result.access_token || !result.refresh_token) {
+          throw new Error('Supabase chưa cấp phiên đăng nhập. Hãy tắt xác nhận email trong Authentication settings rồi thử lại.');
         }
+        session = result;
         await enterApplication(session, false);
       } else {
         const login = String(form.get('login') || '').trim().toLowerCase();
@@ -937,11 +1034,12 @@ document.addEventListener('submit', (event) => {
       render();
     } catch (error) {
       console.error('Xác thực AquaSense thất bại:', error);
-      const message = error.message.includes('already registered') || error.message.includes('already been registered')
-        ? 'Tên đăng nhập hoặc địa chỉ Gmail này đã được đăng ký.'
-        : error.message.includes('Email not confirmed')
-          ? 'Hãy xác minh địa chỉ Gmail trước khi đăng nhập.'
-          : error.message || 'Không thể xác thực. Vui lòng thử lại.';
+      const errorText = String(error.message || '');
+      const message = errorText.includes('already registered') || errorText.includes('already been registered')
+        ? 'Tên đăng nhập hoặc địa chỉ email này đã được đăng ký.'
+        : error.status === 429 || /rate limit/i.test(errorText)
+          ? 'Supabase đang giới hạn số lần đăng ký hoặc gửi email. Hãy chờ rồi thử lại; email tạm không bỏ qua giới hạn này.'
+          : errorText || 'Không thể xác thực. Vui lòng thử lại.';
       showError(message);
     }
   })();
@@ -955,13 +1053,17 @@ async function enterApplication(session, remember) {
     const savedData = await backend.loadFarmData(profile.id);
     const hasSavedData = savedData && Object.keys(savedData).length > 0;
     data = normalizeData(hasSavedData ? savedData : emptyData);
+    const dataBeforeSamples = structuredClone(data);
+    data = appendSampleDataOnce(data);
     activeUser = {
       id: profile.id,
       username: profile.username,
       name: profile.username,
       role: profile.role,
+      emailVerified: profile.email_verified === true,
     };
-    if (!hasSavedData) await backend.saveFarmData(profile.id, data);
+    const addedSamples = data.sampleDataSeeded && !dataBeforeSamples.sampleDataSeeded;
+    if (!hasSavedData || addedSamples) await backend.saveFarmData(profile.id, data);
   } catch (error) {
     backend.clearSession();
     throw error;

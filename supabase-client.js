@@ -69,6 +69,18 @@
     return readResponse(response);
   }
 
+  function isValidEmail(email) {
+    if (email.length > 254) return false;
+    const parts = email.split('@');
+    if (parts.length !== 2) return false;
+    const [local, domain] = parts;
+    if (!local || local.length > 64 || !domain || !domain.includes('.')) return false;
+    if (!/^[a-z0-9._%+-]+$/i.test(local) || local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;
+    return domain.split('.').every((label) => (
+      label.length <= 63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label)
+    ));
+  }
+
   async function refreshSession(stored) {
     const refreshed = await authRequest('token?grant_type=refresh_token', { refresh_token: stored.session.refresh_token });
     persistSession(refreshed, stored.storage === localStorage);
@@ -96,8 +108,15 @@
   }
 
   async function signUp(email, password, username) {
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    if (!isValidEmail(normalizedEmail)) {
+      throw new Error('Vui lòng nhập địa chỉ email hợp lệ.');
+    }
+    if (String(password || '').length < 8) {
+      throw new Error('Mật khẩu cần ít nhất 8 ký tự.');
+    }
     return authRequest('signup', {
-      email,
+      email: normalizedEmail,
       password,
       data: { username },
     });
@@ -136,9 +155,17 @@
       headers: { apikey: config.anonKey, Authorization: `Bearer ${await getAccessToken()}` },
     });
     const user = await readResponse(userResponse);
-    const profiles = await apiRequest(`profiles?id=eq.${encodeURIComponent(user.id)}&select=username,role`);
+    const profiles = await apiRequest(`profiles?id=eq.${encodeURIComponent(user.id)}&select=username,role,email_verified`);
     if (!profiles.length) throw new Error('Không tìm thấy hồ sơ tài khoản. Hãy chạy lệnh SQL cài đặt backend.');
     return { id: user.id, email: user.email, ...profiles[0] };
+  }
+
+  async function requireVerifiedEmail() {
+    const profile = await getUserProfile();
+    if (profile.email_verified !== true) {
+      throw new Error('Hãy xác minh địa chỉ email trước khi thực hiện thao tác này.');
+    }
+    return profile;
   }
 
   async function loadFarmData(userId) {
@@ -159,6 +186,7 @@
     signUp,
     signIn,
     getUserProfile,
+    requireVerifiedEmail,
     loadFarmData,
     saveFarmData,
     signOut,
