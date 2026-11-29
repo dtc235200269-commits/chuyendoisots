@@ -2,8 +2,29 @@ create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   username text not null unique,
   role text not null default 'employee' check (role in ('admin', 'employee')),
+  email_verified boolean not null default false,
   created_at timestamptz not null default now()
 );
+
+do $$
+begin
+  if not exists (
+    select 1
+    from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'profiles'
+      and column_name = 'email_verified'
+  ) then
+    alter table public.profiles
+      add column email_verified boolean not null default false;
+
+    update public.profiles p
+    set email_verified = (u.email_confirmed_at is not null)
+    from auth.users u
+    where p.id = u.id;
+  end if;
+end;
+$$;
 
 create table if not exists public.farm_data (
   user_id uuid primary key references auth.users(id) on delete cascade,
@@ -30,6 +51,14 @@ grant select on public.profiles to authenticated;
 revoke all on public.farm_data from anon, authenticated;
 grant select, insert, update on public.farm_data to authenticated;
 
+create table if not exists public.registration_events (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+
+alter table public.registration_events enable row level security;
+revoke all on public.registration_events from anon, authenticated;
+
 create or replace function public.handle_new_aquasense_user()
 returns trigger
 language plpgsql
@@ -43,11 +72,14 @@ begin
     raise exception 'A valid AquaSense username is required';
   end if;
 
-  insert into public.profiles (id, username, role)
-  values (new.id, requested_username, 'employee');
+  insert into public.profiles (id, username, role, email_verified)
+  values (new.id, requested_username, 'employee', false);
 
   insert into public.farm_data (user_id, payload)
   values (new.id, '{}'::jsonb);
+
+  insert into public.registration_events (user_id)
+  values (new.id);
 
   return new;
 end;
